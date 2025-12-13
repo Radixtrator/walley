@@ -31,6 +31,52 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@+id/random_order_switch" />
 
+    <com.google.android.material.switchmaterial.SwitchMaterial
+        android:id="@+id/blur_lockscreen_switch"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="16dp"
+        android:layout_marginTop="8dp"
+        android:layout_marginEnd="16dp"
+        android:text="Blur Lock Screen"
+        android:checked="false"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@+id/double_tap_switch" />
+
+    <TextView
+        android:id="@+id/blur_strength_label"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="16dp"
+        android:layout_marginTop="8dp"
+        android:text="Blur Strength"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@+id/blur_lockscreen_switch" />
+
+    <TextView
+        android:id="@+id/blur_strength_value"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="16dp"
+        android:text="25"
+        app:layout_constraintBaseline_toBaselineOf="@+id/blur_strength_label"
+        app:layout_constraintEnd_toEndOf="parent" />
+
+    <com.google.android.material.slider.Slider
+        android:id="@+id/blur_strength_slider"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="16dp"
+        android:layout_marginEnd="16dp"
+        android:valueFrom="0"
+        android:valueTo="25"
+        android:value="25"
+        android:stepSize="1"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@+id/blur_strength_label" />
+
     <TextView
         android:id="@+id/interval_label"
         android:layout_width="wrap_content"
@@ -39,7 +85,7 @@
         android:layout_marginTop="24dp"
         android:text="Interval"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@+id/double_tap_switch" />
+        app:layout_constraintTop_toBottomOf="@+id/blur_strength_slider" />
 
     <EditText
         android:id="@+id/interval_value_edit_text"

@@ -1,18 +1,30 @@
 package com.radixtrator.wall_e
 
 import android.animation.ValueAnimator
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.renderscript.Allocation
+import android.renderscript.Element
+import android.renderscript.RenderScript
+import android.renderscript.ScriptIntrinsicBlur
 import android.service.wallpaper.WallpaperService
+import android.util.Log
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.animation.AccelerateDecelerateInterpolator
@@ -49,6 +61,7 @@ class MyWallpaperService : WallpaperService() {
     private inner class MyWallpaperEngine : Engine() {
 
         private var currentDrawable: Drawable? = null
+        private var cachedBlurredBitmap: Bitmap? = null
         private val handler = Handler(Looper.getMainLooper())
         private var slideshowImages = mutableListOf<String>()
         private var shuffledQueue = mutableListOf<String>() // For random order without repeats
@@ -57,6 +70,8 @@ class MyWallpaperService : WallpaperService() {
         private var randomOrder = false
         private var isVisible = true
         private var doubleTapEnabled = true
+        private var blurLockscreen = false
+        private var blurStrength = 25f
         private lateinit var settingsPrefs: SharedPreferences
         private lateinit var albumPrefs: SharedPreferences
         
@@ -64,12 +79,41 @@ class MyWallpaperService : WallpaperService() {
         private var lastTapTime = 0L
         private val doubleTapTimeout = 300L // 300ms window for double tap
         
+        // Broadcast receiver for screen state changes
+        private val screenStateReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    Intent.ACTION_SCREEN_ON, Intent.ACTION_SCREEN_OFF, 
+                    Intent.ACTION_USER_PRESENT -> {
+                        // Screen state changed, redraw with blur if needed
+                        Log.d("WallE", "Screen state changed: ${intent.action}")
+                        // Clear cached blur to force regeneration with new state
+                        cachedBlurredBitmap?.recycle()
+                        cachedBlurredBitmap = null
+                        // Post multiple redraws with delays to catch state transitions
+                        handler.postDelayed({ drawFrame() }, 50)
+                        handler.postDelayed({ drawFrame() }, 200)
+                        handler.postDelayed({ drawFrame() }, 500)
+                    }
+                }
+            }
+        }
+        
         private val settingsPrefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             when (key) {
-                "interval_value", "interval_unit", "random_order", "double_tap_enabled" -> {
+                "interval_value", "interval_unit", "random_order", "double_tap_enabled", "blur_lockscreen", "blur_strength" -> {
                     // Settings changed, reload and restart slideshow
                     sharedHandler.removeCallbacks(sharedUpdateImageRunnable)
                     loadSettings()
+                    
+                    // Clear cached blur if strength changed
+                    if (key == "blur_strength" || key == "blur_lockscreen") {
+                        cachedBlurredBitmap?.recycle()
+                        cachedBlurredBitmap = null
+                    }
+                    
+                    // Redraw to apply blur changes
+                    drawFrame()
                     
                     // Reset shuffled queue when random order changes
                     if (randomOrder && slideshowImages.isNotEmpty()) {
@@ -141,6 +185,10 @@ class MyWallpaperService : WallpaperService() {
             // Just change the wallpaper immediately, no animation
             currentDrawable = newDrawable
             
+            // Clear cached blur when wallpaper changes
+            cachedBlurredBitmap?.recycle()
+            cachedBlurredBitmap = null
+            
             // Draw the new wallpaper
             if (isVisible) {
                 drawFrame()
@@ -198,6 +246,14 @@ class MyWallpaperService : WallpaperService() {
                 engines.add(this)
             }
             
+            // Register broadcast receiver for screen state changes
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_USER_PRESENT)
+            }
+            registerReceiver(screenStateReceiver, filter)
+            
             settingsPrefs = getSharedPreferences("wallpaper_settings", Context.MODE_PRIVATE)
             albumPrefs = getSharedPreferences("album_prefs", Context.MODE_PRIVATE)
             
@@ -238,6 +294,8 @@ class MyWallpaperService : WallpaperService() {
             val intervalUnit = sharedPreferences.getInt("interval_unit", 1) // 0=seconds, 1=minutes, 2=hours
             randomOrder = sharedPreferences.getBoolean("random_order", false)
             doubleTapEnabled = sharedPreferences.getBoolean("double_tap_enabled", true)
+            blurLockscreen = sharedPreferences.getBoolean("blur_lockscreen", false)
+            blurStrength = sharedPreferences.getInt("blur_strength", 25).toFloat()
             
             // Convert to milliseconds
             slideshowInterval = when (intervalUnit) {
@@ -318,7 +376,33 @@ class MyWallpaperService : WallpaperService() {
                         val bounds = calculateCenterCropBounds(currentDrawable!!, canvas.width, canvas.height)
                         currentDrawable?.bounds = bounds
                         currentDrawable?.alpha = 255
-                        currentDrawable?.draw(canvas)
+                        
+                        // Inverted logic: blur by default when setting is on, only show sharp when unlocked
+                        val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                        val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                        val isKeyguardLocked = keyguardManager?.isKeyguardLocked ?: true
+                        val isInteractive = powerManager?.isInteractive ?: false
+                        
+                        // Blur if setting is on AND (keyguard locked OR screen not interactive)
+                        // This should blur on both AOD (not interactive) and lock screen (interactive but locked)
+                        val shouldBlur = blurLockscreen && (isKeyguardLocked || !isInteractive)
+                        
+                        Log.d("WallE", "drawFrame: blurSetting=$blurLockscreen, keyguardLocked=$isKeyguardLocked, interactive=$isInteractive, shouldBlur=$shouldBlur, visible=$isVisible")
+                        
+                        if (shouldBlur && currentDrawable is BitmapDrawable) {
+                            // Apply blur effect - use cached version if available
+                            Log.d("WallE", "Applying blur with strength=$blurStrength...")
+                            if (cachedBlurredBitmap == null) {
+                                val bitmap = (currentDrawable as BitmapDrawable).bitmap
+                                cachedBlurredBitmap = applyBlur(bitmap, blurStrength)
+                            }
+                            val blurredDrawable = BitmapDrawable(resources, cachedBlurredBitmap)
+                            blurredDrawable.bounds = bounds
+                            blurredDrawable.draw(canvas)
+                            Log.d("WallE", "Blur applied!")
+                        } else {
+                            currentDrawable?.draw(canvas)
+                        }
                     }
                 }
             } finally {
@@ -326,6 +410,51 @@ class MyWallpaperService : WallpaperService() {
                     holder.unlockCanvasAndPost(canvas)
                 }
             }
+        }
+
+        private fun isDeviceLocked(): Boolean {
+            val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+            
+            // Invert the logic: return true (blur) unless we're definitely unlocked
+            // This ensures blur works on AOD, lock screen, and any uncertain states
+            val isUnlocked = !keyguardManager.isKeyguardLocked
+            
+            Log.d("WallE", "isDeviceLocked: isKeyguardLocked=${keyguardManager.isKeyguardLocked}, returning shouldBlur=${!isUnlocked}")
+            
+            // Return true to blur unless definitely unlocked
+            return !isUnlocked
+        }
+
+        private fun applyBlur(bitmap: Bitmap, radius: Float): Bitmap {
+            val width = bitmap.width
+            val height = bitmap.height
+            
+            // Create a copy of the bitmap
+            val outputBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            
+            // Create RenderScript instance
+            val rs = RenderScript.create(this@MyWallpaperService)
+            
+            // Create allocation for input and output
+            val input = Allocation.createFromBitmap(rs, bitmap)
+            val output = Allocation.createFromBitmap(rs, outputBitmap)
+            
+            // Create blur script
+            val script = ScriptIntrinsicBlur.create(rs, Element.U8_4(rs))
+            script.setRadius(radius.coerceIn(0f, 25f)) // Max blur radius is 25
+            script.setInput(input)
+            script.forEach(output)
+            
+            // Copy output to bitmap
+            output.copyTo(outputBitmap)
+            
+            // Clean up
+            input.destroy()
+            output.destroy()
+            script.destroy()
+            rs.destroy()
+            
+            return outputBitmap
         }
 
         private fun loadAlbums(): List<Album> {
@@ -378,18 +507,30 @@ class MyWallpaperService : WallpaperService() {
             scheduleNextUpdate()
         }
 
+        override fun onCommand(action: String?, x: Int, y: Int, z: Int, extras: android.os.Bundle?, resultRequested: Boolean): android.os.Bundle? {
+            Log.d("WallE", "onCommand: action=$action")
+            // Redraw when we get a command (might happen during AOD transitions)
+            drawFrame()
+            return super.onCommand(action, x, y, z, extras, resultRequested)
+        }
+
         override fun onVisibilityChanged(visible: Boolean) {
             super.onVisibilityChanged(visible)
             isVisible = visible
-            // Redraw immediately when becoming visible to show the current image
-            if (visible) {
-                drawFrame()
-            }
+            // Redraw immediately when visibility changes to apply blur if needed
+            drawFrame()
             // Note: We no longer pause/resume the handler here - it continues in the background
         }
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
             super.onSurfaceDestroyed(holder)
+            
+            // Unregister broadcast receiver
+            try {
+                unregisterReceiver(screenStateReceiver)
+            } catch (e: Exception) {
+                // Receiver might not be registered
+            }
             
             // Unregister this engine first
             synchronized(engines) {

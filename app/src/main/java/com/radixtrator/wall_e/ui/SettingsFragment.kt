@@ -90,6 +90,11 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
         // Time-based rule setup
         binding.randomOrderSwitch.setOnCheckedChangeListener { _, _ -> saveSettings() }
         binding.doubleTapSwitch.setOnCheckedChangeListener { _, _ -> saveSettings() }
+        binding.blurLockscreenSwitch.setOnCheckedChangeListener { _, _ -> saveSettings() }
+        binding.blurStrengthSlider.addOnChangeListener { _, value, _ ->
+            binding.blurStrengthValue.text = value.toInt().toString()
+            saveSettings()
+        }
         ArrayAdapter.createFromResource(
             requireContext(),
             R.array.time_units,
@@ -138,6 +143,8 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
         val intervalUnitPosition = binding.intervalUnitSpinner.selectedItemPosition
         val isRandom = binding.randomOrderSwitch.isChecked
         val doubleTapEnabled = binding.doubleTapSwitch.isChecked
+        val blurLockscreen = binding.blurLockscreenSwitch.isChecked
+        val blurStrength = binding.blurStrengthSlider.value.toInt()
         
         // Save to SharedPreferences
         val sharedPreferences = requireContext().getSharedPreferences("wallpaper_settings", android.content.Context.MODE_PRIVATE)
@@ -146,6 +153,8 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
             putInt("interval_unit", intervalUnitPosition) // 0=seconds, 1=minutes, 2=hours
             putBoolean("random_order", isRandom)
             putBoolean("double_tap_enabled", doubleTapEnabled)
+            putBoolean("blur_lockscreen", blurLockscreen)
+            putInt("blur_strength", blurStrength)
             apply()
         }
     }
@@ -156,11 +165,16 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
         val intervalUnit = sharedPreferences.getInt("interval_unit", 1) // Default to minutes
         val isRandom = sharedPreferences.getBoolean("random_order", false)
         val doubleTapEnabled = sharedPreferences.getBoolean("double_tap_enabled", true)
+        val blurLockscreen = sharedPreferences.getBoolean("blur_lockscreen", false)
+        val blurStrength = sharedPreferences.getInt("blur_strength", 25)
         
         binding.intervalValueEditText.setText(intervalValue.toString())
         binding.intervalUnitSpinner.setSelection(intervalUnit)
         binding.randomOrderSwitch.isChecked = isRandom
         binding.doubleTapSwitch.isChecked = doubleTapEnabled
+        binding.blurLockscreenSwitch.isChecked = blurLockscreen
+        binding.blurStrengthSlider.value = blurStrength.toFloat()
+        binding.blurStrengthValue.text = blurStrength.toString()
     }
 
     private fun loadLocationRules() {
