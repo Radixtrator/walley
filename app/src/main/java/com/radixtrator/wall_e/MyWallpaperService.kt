@@ -1,7 +1,9 @@
 package com.radixtrator.wall_e
 
 import android.animation.ValueAnimator
+import android.app.AlarmManager
 import android.app.KeyguardManager
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -19,6 +21,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.renderscript.Allocation
 import android.renderscript.Element
 import android.renderscript.RenderScript
@@ -36,22 +39,14 @@ import java.io.IOException
 class MyWallpaperService : WallpaperService() {
 
     companion object {
+        const val ACTION_UPDATE_WALLPAPER = "com.radixtrator.wall_e.UPDATE_WALLPAPER"
+        
         // Shared state across all engines (for foldable devices with multiple screens)
         private var sharedCurrentImageUri: String? = null
         private val engines = mutableListOf<MyWallpaperEngine>()
         
-        // Shared handler for timer - survives across engine creation/destruction
+        // Keep handler for UI updates and short delays, but use AlarmManager for main timer
         private val sharedHandler = Handler(Looper.getMainLooper())
-        
-        // Shared runnable - only ONE instance for ALL engines
-        // This ensures removeCallbacks() actually removes ALL scheduled updates
-        private val sharedUpdateImageRunnable = Runnable {
-            // Get the first available engine to execute the update
-            synchronized(engines) {
-                val activeEngine = engines.firstOrNull()
-                activeEngine?.executeScheduledUpdate()
-            }
-        }
     }
 
     override fun onCreateEngine(): Engine {
@@ -74,10 +69,22 @@ class MyWallpaperService : WallpaperService() {
         private var blurStrength = 25f
         private lateinit var settingsPrefs: SharedPreferences
         private lateinit var albumPrefs: SharedPreferences
+        private lateinit var alarmManager: AlarmManager
+        private var pendingIntent: PendingIntent? = null
         
         // Double tap detection
         private var lastTapTime = 0L
         private val doubleTapTimeout = 300L // 300ms window for double tap
+        
+        // Broadcast receiver for wallpaper updates via AlarmManager
+        private val wallpaperUpdateReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action == ACTION_UPDATE_WALLPAPER) {
+                    Log.d("WallE", "AlarmManager triggered wallpaper update")
+                    executeScheduledUpdate()
+                }
+            }
+        }
         
         // Broadcast receiver for screen state changes
         private val screenStateReceiver = object : BroadcastReceiver() {
@@ -90,10 +97,8 @@ class MyWallpaperService : WallpaperService() {
                         // Clear cached blur to force regeneration with new state
                         cachedBlurredBitmap?.recycle()
                         cachedBlurredBitmap = null
-                        // Post multiple redraws with delays to catch state transitions
-                        handler.postDelayed({ drawFrame() }, 50)
-                        handler.postDelayed({ drawFrame() }, 200)
-                        handler.postDelayed({ drawFrame() }, 500)
+                        // Single redraw with delay - more battery efficient
+                        handler.postDelayed({ drawFrame() }, 100)
                     }
                 }
             }
@@ -103,7 +108,7 @@ class MyWallpaperService : WallpaperService() {
             when (key) {
                 "interval_value", "interval_unit", "random_order", "double_tap_enabled", "blur_lockscreen", "blur_strength" -> {
                     // Settings changed, reload and restart slideshow
-                    sharedHandler.removeCallbacks(sharedUpdateImageRunnable)
+                    pendingIntent?.let { alarmManager.cancel(it) }
                     loadSettings()
                     
                     // Clear cached blur if strength changed
@@ -133,7 +138,7 @@ class MyWallpaperService : WallpaperService() {
         private val albumPrefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == "albums") {
                 // Albums changed (added, deleted, or slideshow toggled), reload images
-                sharedHandler.removeCallbacks(sharedUpdateImageRunnable)
+                pendingIntent?.let { alarmManager.cancel(it) }
                 loadSlideshowImages()
                 if (slideshowImages.isNotEmpty()) {
                     currentImageIndex = 0
@@ -171,13 +176,35 @@ class MyWallpaperService : WallpaperService() {
         }
         
         private fun scheduleNextUpdate() {
-            // ALWAYS remove any existing callbacks first - this is the critical part
-            // Use sharedHandler and sharedUpdateImageRunnable so there's only ONE timer
-            sharedHandler.removeCallbacks(sharedUpdateImageRunnable)
+            // Cancel any existing alarm
+            pendingIntent?.let { alarmManager.cancel(it) }
             
-            // Always schedule a fresh timer if we have images
+            // Always schedule a fresh alarm if we have images
             if (slideshowImages.isNotEmpty()) {
-                sharedHandler.postDelayed(sharedUpdateImageRunnable, slideshowInterval)
+                // Create intent for the alarm
+                val intent = Intent(this@MyWallpaperService, MyWallpaperService::class.java).apply {
+                    action = ACTION_UPDATE_WALLPAPER
+                }
+                
+                pendingIntent = PendingIntent.getBroadcast(
+                    this@MyWallpaperService,
+                    0,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                
+                // Schedule alarm using elapsed realtime (continues counting during sleep)
+                val triggerTime = SystemClock.elapsedRealtime() + slideshowInterval
+                
+                // Use setExactAndAllowWhileIdle for battery-efficient exact timing
+                // This allows the alarm to fire even in Doze mode
+                alarmManager.setExactAndAllowWhileIdle(
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    triggerTime,
+                    pendingIntent!!
+                )
+                
+                Log.d("WallE", "Scheduled next update in ${slideshowInterval}ms using AlarmManager")
             }
         }
         
@@ -246,13 +273,19 @@ class MyWallpaperService : WallpaperService() {
                 engines.add(this)
             }
             
-            // Register broadcast receiver for screen state changes
-            val filter = IntentFilter().apply {
+            // Initialize AlarmManager
+            alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            
+            // Register broadcast receivers
+            val screenFilter = IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_ON)
                 addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(Intent.ACTION_USER_PRESENT)
             }
-            registerReceiver(screenStateReceiver, filter)
+            registerReceiver(screenStateReceiver, screenFilter, Context.RECEIVER_NOT_EXPORTED)
+            
+            val updateFilter = IntentFilter(ACTION_UPDATE_WALLPAPER)
+            registerReceiver(wallpaperUpdateReceiver, updateFilter, Context.RECEIVER_NOT_EXPORTED)
             
             settingsPrefs = getSharedPreferences("wallpaper_settings", Context.MODE_PRIVATE)
             albumPrefs = getSharedPreferences("album_prefs", Context.MODE_PRIVATE)
@@ -380,8 +413,8 @@ class MyWallpaperService : WallpaperService() {
                         // Inverted logic: blur by default when setting is on, only show sharp when unlocked
                         val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
                         val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
-                        val isKeyguardLocked = keyguardManager?.isKeyguardLocked ?: true
-                        val isInteractive = powerManager?.isInteractive ?: false
+                        val isKeyguardLocked = keyguardManager?.isKeyguardLocked ?: false
+                        val isInteractive = powerManager?.isInteractive ?: true
                         
                         // Blur if setting is on AND (keyguard locked OR screen not interactive)
                         // This should blur on both AOD (not interactive) and lock screen (interactive but locked)
@@ -522,8 +555,8 @@ class MyWallpaperService : WallpaperService() {
         private fun skipToNextWallpaper() {
             if (slideshowImages.isEmpty()) return
             
-            // Cancel current timer to reset
-            sharedHandler.removeCallbacks(sharedUpdateImageRunnable)
+            // Cancel current alarm to reset timer
+            pendingIntent?.let { alarmManager.cancel(it) }
             
             // Load and transition to next wallpaper
             val nextImageUri = getNextImage()
@@ -555,9 +588,10 @@ class MyWallpaperService : WallpaperService() {
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
             super.onSurfaceDestroyed(holder)
             
-            // Unregister broadcast receiver
+            // Unregister broadcast receivers
             try {
                 unregisterReceiver(screenStateReceiver)
+                unregisterReceiver(wallpaperUpdateReceiver)
             } catch (e: Exception) {
                 // Receiver might not be registered
             }
@@ -566,10 +600,11 @@ class MyWallpaperService : WallpaperService() {
             synchronized(engines) {
                 engines.remove(this)
                 
-                // Only remove callbacks if this was the LAST engine
+                // Only cancel alarm if this was the LAST engine
                 // If there are other engines still active, they should keep the timer running
                 if (engines.isEmpty()) {
-                    sharedHandler.removeCallbacks(sharedUpdateImageRunnable)
+                    pendingIntent?.let { alarmManager.cancel(it) }
+                    pendingIntent = null
                 }
             }
             
