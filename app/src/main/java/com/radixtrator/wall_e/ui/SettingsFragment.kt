@@ -166,7 +166,7 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
         val isRandom = sharedPreferences.getBoolean("random_order", false)
         val doubleTapEnabled = sharedPreferences.getBoolean("double_tap_enabled", true)
         val blurLockscreen = sharedPreferences.getBoolean("blur_lockscreen", false)
-        val blurStrength = sharedPreferences.getInt("blur_strength", 25)
+        val blurStrength = sharedPreferences.getInt("blur_strength", 50)
         
         binding.intervalValueEditText.setText(intervalValue.toString())
         binding.intervalUnitSpinner.setSelection(intervalUnit)

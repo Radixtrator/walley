@@ -295,7 +295,7 @@ class MyWallpaperService : WallpaperService() {
             randomOrder = sharedPreferences.getBoolean("random_order", false)
             doubleTapEnabled = sharedPreferences.getBoolean("double_tap_enabled", true)
             blurLockscreen = sharedPreferences.getBoolean("blur_lockscreen", false)
-            blurStrength = sharedPreferences.getInt("blur_strength", 25).toFloat()
+            blurStrength = sharedPreferences.getInt("blur_strength", 50).toFloat()
             
             // Convert to milliseconds
             slideshowInterval = when (intervalUnit) {
@@ -426,35 +426,65 @@ class MyWallpaperService : WallpaperService() {
         }
 
         private fun applyBlur(bitmap: Bitmap, radius: Float): Bitmap {
-            val width = bitmap.width
-            val height = bitmap.height
+            // For blur strength > 25, we downscale the image first, blur it, then upscale
+            // This creates a much stronger blur effect
+            val scaleFactor = if (radius > 25f) {
+                // Scale down more for stronger blur (radius 100 = scale to 25%)
+                0.25f + (0.75f * (100f - radius) / 75f)
+            } else {
+                1f
+            }
             
-            // Create a copy of the bitmap
-            val outputBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val actualRadius = radius.coerceIn(0f, 25f)
+            
+            // Downscale if needed
+            val scaledBitmap = if (scaleFactor < 1f) {
+                val scaledWidth = (bitmap.width * scaleFactor).toInt().coerceAtLeast(1)
+                val scaledHeight = (bitmap.height * scaleFactor).toInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(bitmap, scaledWidth, scaledHeight, true)
+            } else {
+                bitmap
+            }
+            
+            val width = scaledBitmap.width
+            val height = scaledBitmap.height
+            
+            // Create output bitmap at scaled size
+            val scaledOutput = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             
             // Create RenderScript instance
             val rs = RenderScript.create(this@MyWallpaperService)
             
             // Create allocation for input and output
-            val input = Allocation.createFromBitmap(rs, bitmap)
-            val output = Allocation.createFromBitmap(rs, outputBitmap)
+            val input = Allocation.createFromBitmap(rs, scaledBitmap)
+            val output = Allocation.createFromBitmap(rs, scaledOutput)
             
             // Create blur script
             val script = ScriptIntrinsicBlur.create(rs, Element.U8_4(rs))
-            script.setRadius(radius.coerceIn(0f, 25f)) // Max blur radius is 25
+            script.setRadius(actualRadius)
             script.setInput(input)
             script.forEach(output)
             
             // Copy output to bitmap
-            output.copyTo(outputBitmap)
+            output.copyTo(scaledOutput)
             
-            // Clean up
+            // Clean up RenderScript
             input.destroy()
             output.destroy()
             script.destroy()
             rs.destroy()
             
-            return outputBitmap
+            // If we downscaled, upscale back to original size
+            val finalBitmap = if (scaleFactor < 1f) {
+                val upscaled = Bitmap.createScaledBitmap(scaledOutput, bitmap.width, bitmap.height, true)
+                if (scaledBitmap != bitmap) scaledBitmap.recycle()
+                scaledOutput.recycle()
+                upscaled
+            } else {
+                scaledOutput
+            }
+            
+            return finalBitmap
         }
 
         private fun loadAlbums(): List<Album> {
