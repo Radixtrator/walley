@@ -25,9 +25,19 @@ class AddLocationRuleDialogFragment : DialogFragment() {
     private val albumViewModel: AlbumViewModel by activityViewModels()
     private var selectedLatitude: Double = 0.0
     private var selectedLongitude: Double = 0.0
+    private var dialogView: View? = null
+    private var addButton: Button? = null
+    private var locationNameEditText: EditText? = null
+    private val selectedAlbumIds = mutableListOf<Long>()
 
     interface AddLocationRuleDialogListener {
         fun onLocationRuleAdded(rule: LocationRule)
+    }
+    
+    private fun updateAddButtonState() {
+        addButton?.isEnabled = (locationNameEditText?.text?.toString()?.isNotEmpty() == true) &&
+                               (selectedLatitude != 0.0 || selectedLongitude != 0.0) &&
+                               selectedAlbumIds.isNotEmpty()
     }
 
     private val mapActivityResultLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -35,76 +45,100 @@ class AddLocationRuleDialogFragment : DialogFragment() {
             val data = result.data
             selectedLatitude = data?.getDoubleExtra("latitude", 0.0) ?: 0.0
             selectedLongitude = data?.getDoubleExtra("longitude", 0.0) ?: 0.0
-            view?.findViewById<TextView>(R.id.selected_location_text_view)?.apply {
+            dialogView?.findViewById<TextView>(R.id.selected_location_text_view)?.apply {
                 text = "Lat: $selectedLatitude, Lng: $selectedLongitude"
                 visibility = View.VISIBLE
             }
+            updateAddButtonState()
         }
     }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
-        return activity?.let {
-            val builder = AlertDialog.Builder(it)
-            val inflater = requireActivity().layoutInflater
-            val view = inflater.inflate(R.layout.dialog_add_location_rule, null)
+        val builder = AlertDialog.Builder(requireActivity())
+        val inflater = requireActivity().layoutInflater
+        val view = inflater.inflate(R.layout.dialog_add_location_rule, null)
+        dialogView = view // Store reference for use in mapActivityResultLauncher
 
-            val locationNameEditText = view.findViewById<EditText>(R.id.location_name_edit_text)
-            val triggerSwitch = view.findViewById<SwitchMaterial>(R.id.trigger_switch)
-            val albumListView = view.findViewById<ListView>(R.id.album_list_view)
-            val noAlbumsTextView = view.findViewById<TextView>(R.id.no_albums_text_view)
-            val selectLocationButton = view.findViewById<Button>(R.id.select_location_button)
+        locationNameEditText = view.findViewById<EditText>(R.id.location_name_edit_text)
+        val triggerSwitch = view.findViewById<SwitchMaterial>(R.id.trigger_switch)
+        val albumListView = view.findViewById<ListView>(R.id.album_list_view)
+        val noAlbumsTextView = view.findViewById<TextView>(R.id.no_albums_text_view)
+        val selectLocationButton = view.findViewById<Button>(R.id.select_location_button)
 
-            var albums: List<Album> = emptyList()
-            val selectedAlbumIds = mutableListOf<Long>()
+        var albums: List<Album> = emptyList()
 
-            selectLocationButton.setOnClickListener {
-                mapActivityResultLauncher.launch(Intent(context, MapActivity::class.java))
+        selectLocationButton.setOnClickListener {
+            mapActivityResultLauncher.launch(Intent(context, MapActivity::class.java))
+        }
+
+        builder.setView(view)
+            .setPositiveButton("Add") { _, _ ->
+                val locationName = locationNameEditText?.text.toString()
+                val triggerOnArrive = triggerSwitch.isChecked
+
+                if (locationName.isNotEmpty() && selectedAlbumIds.isNotEmpty() && 
+                    (selectedLatitude != 0.0 || selectedLongitude != 0.0)) {
+                    val newRule = LocationRule(
+                        System.currentTimeMillis(), 
+                        locationName, 
+                        selectedLatitude, 
+                        selectedLongitude, 
+                        triggerOnArrive, 
+                        selectedAlbumIds.toList()
+                    )
+                    // Use parentFragment to get the SettingsFragment (since this is shown via childFragmentManager)
+                    val listener = parentFragment as? AddLocationRuleDialogListener
+                    listener?.onLocationRuleAdded(newRule)
+                }
+            }
+            .setNegativeButton("Cancel") { _, _ ->
+                dialog?.cancel()
             }
 
-            builder.setView(view)
-                .setPositiveButton("Add") { _, _ ->
-                    val locationName = locationNameEditText.text.toString()
-                    val triggerOnArrive = triggerSwitch.isChecked
+        val dialog = builder.create()
 
-                    val newRule = LocationRule(System.currentTimeMillis(), locationName, selectedLatitude, selectedLongitude, triggerOnArrive, selectedAlbumIds)
-                    (parentFragment as? AddLocationRuleDialogListener)?.onLocationRuleAdded(newRule)
+        dialog.setOnShowListener {
+            addButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            
+            // Initially disable the button
+            addButton?.isEnabled = false
+            
+            // Monitor text changes
+            locationNameEditText?.addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    updateAddButtonState()
                 }
-                .setNegativeButton("Cancel") { _, _ ->
-                    dialog?.cancel()
-                }
+            })
+            
+            albumViewModel.albums.observe(this) { albumList ->
+                albums = albumList
+                if (albumList.isEmpty()) {
+                    albumListView.visibility = View.GONE
+                    noAlbumsTextView.visibility = View.VISIBLE
+                    updateAddButtonState()
+                } else {
+                    albumListView.visibility = View.VISIBLE
+                    noAlbumsTextView.visibility = View.GONE
 
-            val dialog = builder.create()
+                    val albumNames = albumList.map { it.name }
+                    val adapter = ArrayAdapter(requireContext(), android.R.layout.simple_list_item_multiple_choice, albumNames)
+                    albumListView.adapter = adapter
 
-            dialog.setOnShowListener {
-                val positiveButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-                albumViewModel.albums.observe(this) { albumList ->
-                    albums = albumList
-                    if (albumList.isEmpty()) {
-                        albumListView.visibility = View.GONE
-                        noAlbumsTextView.visibility = View.VISIBLE
-                        positiveButton.isEnabled = false
-                    } else {
-                        albumListView.visibility = View.VISIBLE
-                        noAlbumsTextView.visibility = View.GONE
-                        positiveButton.isEnabled = true
-
-                        val albumNames = albumList.map { it.name }
-                        val adapter = ArrayAdapter(requireContext(), android.R.layout.simple_list_item_multiple_choice, albumNames)
-                        albumListView.adapter = adapter
-
-                        albumListView.setOnItemClickListener { _, _, position, _ ->
-                            val albumId = albums[position].id
-                            if (selectedAlbumIds.contains(albumId)) {
-                                selectedAlbumIds.remove(albumId)
-                            } else {
-                                selectedAlbumIds.add(albumId)
-                            }
+                    albumListView.setOnItemClickListener { _, _, position, _ ->
+                        val albumId = albums[position].id
+                        if (selectedAlbumIds.contains(albumId)) {
+                            selectedAlbumIds.remove(albumId)
+                        } else {
+                            selectedAlbumIds.add(albumId)
                         }
+                        updateAddButtonState()
                     }
                 }
             }
+        }
 
-            dialog
-        } ?: throw IllegalStateException("Activity cannot be null")
+        return dialog
     }
 }

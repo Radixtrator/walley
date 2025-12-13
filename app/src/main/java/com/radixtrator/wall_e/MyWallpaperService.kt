@@ -14,12 +14,35 @@ import android.os.Looper
 import android.service.wallpaper.WallpaperService
 import android.view.MotionEvent
 import android.view.SurfaceHolder
+import android.view.animation.AccelerateDecelerateInterpolator
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.radixtrator.wall_e.data.Album
 import java.io.IOException
 
 class MyWallpaperService : WallpaperService() {
+
+    companion object {
+        // Shared state across all engines (for foldable devices with multiple screens)
+        private var sharedCurrentImageUri: String? = null
+        private var sharedPreviousImageUri: String? = null
+        private var sharedIsAnimating = false
+        private var sharedAnimationStartTime = 0L
+        private val engines = mutableListOf<MyWallpaperEngine>()
+        
+        // Shared handler for timer - survives across engine creation/destruction
+        private val sharedHandler = Handler(Looper.getMainLooper())
+        
+        // Shared runnable - only ONE instance for ALL engines
+        // This ensures removeCallbacks() actually removes ALL scheduled updates
+        private val sharedUpdateImageRunnable = Runnable {
+            // Get the first available engine to execute the update
+            synchronized(engines) {
+                val activeEngine = engines.firstOrNull()
+                activeEngine?.executeScheduledUpdate()
+            }
+        }
+    }
 
     override fun onCreateEngine(): Engine {
         return MyWallpaperEngine()
@@ -36,14 +59,16 @@ class MyWallpaperService : WallpaperService() {
         private var slideshowInterval = 30000L // Default 30 seconds
         private var randomOrder = false
         private var isVisible = true
+        private var doubleTapEnabled = true
         private lateinit var settingsPrefs: SharedPreferences
         private lateinit var albumPrefs: SharedPreferences
         
         // Animation properties
         private var isAnimating = false
         private var animationAlpha = 0f
-        private val animationDuration = 300L // 300ms fade duration for quick, smooth transition
-        private val animationFrameDelay = 8L // ~120fps for ultra-smooth animation
+        private val animationDuration = 500L // 500ms for smooth, luxurious fade
+        private val animationFrameDelay = 16L // 60fps - smooth and efficient
+        private val animationInterpolator = AccelerateDecelerateInterpolator() // Easing for natural motion
         
         // Double tap detection
         private var lastTapTime = 0L
@@ -51,9 +76,9 @@ class MyWallpaperService : WallpaperService() {
         
         private val settingsPrefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             when (key) {
-                "interval_value", "interval_unit", "random_order" -> {
+                "interval_value", "interval_unit", "random_order", "double_tap_enabled" -> {
                     // Settings changed, reload and restart slideshow
-                    handler.removeCallbacks(updateImageRunnable)
+                    sharedHandler.removeCallbacks(sharedUpdateImageRunnable)
                     loadSettings()
                     
                     // Reset shuffled queue when random order changes
@@ -66,7 +91,7 @@ class MyWallpaperService : WallpaperService() {
                         currentImageIndex = 0
                     }
                     
-                    handler.postDelayed(updateImageRunnable, slideshowInterval)
+                    scheduleNextUpdate()
                 }
             }
         }
@@ -74,7 +99,7 @@ class MyWallpaperService : WallpaperService() {
         private val albumPrefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == "albums") {
                 // Albums changed (added, deleted, or slideshow toggled), reload images
-                handler.removeCallbacks(updateImageRunnable)
+                sharedHandler.removeCallbacks(sharedUpdateImageRunnable)
                 loadSlideshowImages()
                 if (slideshowImages.isNotEmpty()) {
                     currentImageIndex = 0
@@ -90,27 +115,35 @@ class MyWallpaperService : WallpaperService() {
                     
                     currentDrawable = loadDrawableFromUri(getNextImage())
                     drawFrame()
-                    handler.postDelayed(updateImageRunnable, slideshowInterval)
+                    scheduleNextUpdate()
                 }
             }
         }
 
-        private val updateImageRunnable = object : Runnable {
-            override fun run() {
-                if (slideshowImages.isNotEmpty()) {
-                    // Buffer the timer: pause until wallpaper change is complete
-                    handler.removeCallbacks(this)
-                    
-                    // Load the new wallpaper and start transition animation
-                    val newDrawable = loadDrawableFromUri(getNextImage())
-                    if (newDrawable != null) {
-                        startTransition(newDrawable)
-                    }
-                    
-                    // Restart the timer after wallpaper change animation is complete
-                    // Add animation duration to account for the transition
-                    handler.postDelayed(this, slideshowInterval)
+        // Called by the shared timer runnable
+        fun executeScheduledUpdate() {
+            if (slideshowImages.isNotEmpty()) {
+                // Load the new wallpaper and start transition animation
+                val nextImageUri = getNextImage()
+                sharedCurrentImageUri = nextImageUri // Update shared state
+                val newDrawable = loadDrawableFromUri(nextImageUri)
+                if (newDrawable != null) {
+                    startTransition(newDrawable)
                 }
+                
+                // Restart the timer after wallpaper change animation is complete
+                scheduleNextUpdate()
+            }
+        }
+        
+        private fun scheduleNextUpdate() {
+            // ALWAYS remove any existing callbacks first - this is the critical part
+            // Use sharedHandler and sharedUpdateImageRunnable so there's only ONE timer
+            sharedHandler.removeCallbacks(sharedUpdateImageRunnable)
+            
+            // Always schedule a fresh timer if we have images
+            if (slideshowImages.isNotEmpty()) {
+                sharedHandler.postDelayed(sharedUpdateImageRunnable, slideshowInterval)
             }
         }
         
@@ -119,13 +152,16 @@ class MyWallpaperService : WallpaperService() {
                 if (!isAnimating) return
                 
                 val elapsed = System.currentTimeMillis() - animationStartTime
-                animationAlpha = (elapsed.toFloat() / animationDuration).coerceIn(0f, 1f)
+                val linearProgress = (elapsed.toFloat() / animationDuration).coerceIn(0f, 1f)
+                
+                // Apply interpolator for smooth easing (slow-in, fast-middle, slow-out)
+                animationAlpha = animationInterpolator.getInterpolation(linearProgress)
                 
                 if (isVisible) {
                     drawFrame()
                 }
                 
-                if (animationAlpha >= 1f) {
+                if (linearProgress >= 1f) {
                     // Animation complete
                     isAnimating = false
                     previousDrawable = null
@@ -149,6 +185,59 @@ class MyWallpaperService : WallpaperService() {
             animationAlpha = 0f
             animationStartTime = System.currentTimeMillis()
             handler.post(animationRunnable)
+            
+            // Sync with all other engines (for multi-screen support)
+            syncTransitionToOtherEngines()
+        }
+        
+        private fun syncTransitionToOtherEngines() {
+            // Only sync if there are multiple screens (foldable device)
+            if (engines.size <= 1) return
+            
+            synchronized(engines) {
+                // Update shared state
+                sharedPreviousImageUri = sharedCurrentImageUri
+                sharedCurrentImageUri = if (currentDrawable is BitmapDrawable) {
+                    // We need to track the URI, not the drawable
+                    // The URI is already tracked in the updateImageRunnable and skipToNextWallpaper
+                    sharedCurrentImageUri
+                } else {
+                    sharedCurrentImageUri
+                }
+                sharedIsAnimating = isAnimating
+                sharedAnimationStartTime = animationStartTime
+                
+                // Notify all other engines to sync
+                engines.forEach { engine ->
+                    if (engine != this) {
+                        engine.syncFromSharedState()
+                    }
+                }
+            }
+        }
+        
+        private fun syncFromSharedState() {
+            if (sharedCurrentImageUri != null) {
+                previousDrawable = currentDrawable
+                currentDrawable = loadDrawableFromUri(sharedCurrentImageUri!!)
+                
+                if (sharedIsAnimating) {
+                    isAnimating = true
+                    animationStartTime = sharedAnimationStartTime
+                    // Calculate current alpha based on shared animation start time
+                    val elapsed = System.currentTimeMillis() - animationStartTime
+                    val linearProgress = (elapsed.toFloat() / animationDuration).coerceIn(0f, 1f)
+                    animationAlpha = animationInterpolator.getInterpolation(linearProgress)
+                    
+                    if (linearProgress < 1f) {
+                        handler.post(animationRunnable)
+                    }
+                }
+                
+                if (isVisible) {
+                    drawFrame()
+                }
+            }
         }
         
         private fun getNextImage(): String {
@@ -169,6 +258,12 @@ class MyWallpaperService : WallpaperService() {
 
         override fun onSurfaceCreated(holder: SurfaceHolder) {
             super.onSurfaceCreated(holder)
+            
+            // Register this engine for multi-screen sync
+            synchronized(engines) {
+                engines.add(this)
+            }
+            
             settingsPrefs = getSharedPreferences("wallpaper_settings", Context.MODE_PRIVATE)
             albumPrefs = getSharedPreferences("album_prefs", Context.MODE_PRIVATE)
             
@@ -177,7 +272,22 @@ class MyWallpaperService : WallpaperService() {
             
             loadSettings()
             loadSlideshowImages()
-            if (slideshowImages.isNotEmpty()) {
+            
+            // Check if there's already a shared state (another screen is active)
+            if (sharedCurrentImageUri != null && slideshowImages.isNotEmpty()) {
+                // Sync with existing wallpaper on other screen
+                currentDrawable = loadDrawableFromUri(sharedCurrentImageUri!!)
+                if (sharedIsAnimating && sharedPreviousImageUri != null) {
+                    previousDrawable = loadDrawableFromUri(sharedPreviousImageUri!!)
+                    isAnimating = true
+                    animationStartTime = sharedAnimationStartTime
+                    handler.post(animationRunnable)
+                }
+                drawFrame()
+                // Start timer if this is the first engine OR if no timer is currently running
+                scheduleNextUpdate()
+            } else if (slideshowImages.isNotEmpty()) {
+                // First screen initialization
                 currentImageIndex = 0
                 // Initialize shuffled queue for random mode
                 if (randomOrder) {
@@ -185,10 +295,12 @@ class MyWallpaperService : WallpaperService() {
                     shuffledQueue.addAll(slideshowImages)
                     shuffledQueue.shuffle()
                 }
-                currentDrawable = loadDrawableFromUri(getNextImage())
+                val nextImageUri = getNextImage()
+                sharedCurrentImageUri = nextImageUri
+                currentDrawable = loadDrawableFromUri(nextImageUri)
                 drawFrame()
-                // Start the slideshow
-                handler.postDelayed(updateImageRunnable, slideshowInterval)
+                // Start the slideshow (only first engine)
+                scheduleNextUpdate()
             }
         }
 
@@ -197,6 +309,7 @@ class MyWallpaperService : WallpaperService() {
             val intervalValue = sharedPreferences.getInt("interval_value", 5)
             val intervalUnit = sharedPreferences.getInt("interval_unit", 1) // 0=seconds, 1=minutes, 2=hours
             randomOrder = sharedPreferences.getBoolean("random_order", false)
+            doubleTapEnabled = sharedPreferences.getBoolean("double_tap_enabled", true)
             
             // Convert to milliseconds
             slideshowInterval = when (intervalUnit) {
@@ -218,9 +331,10 @@ class MyWallpaperService : WallpaperService() {
                 }
             }
             
-            // Shuffle only if NOT using random order (to avoid double randomness)
-            if (!randomOrder && slideshowImages.isNotEmpty()) {
-                slideshowImages.shuffle()
+            // Don't shuffle here - let the shuffle deck handle it in getNextImage
+            // Reset shuffle queue to force reshuffle
+            if (randomOrder) {
+                shuffledQueue.clear()
             }
         }
 
@@ -314,6 +428,12 @@ class MyWallpaperService : WallpaperService() {
         }
 
         override fun onTouchEvent(event: MotionEvent) {
+            // Check if double tap is enabled
+            if (!doubleTapEnabled) {
+                super.onTouchEvent(event)
+                return
+            }
+            
             if (event.action == MotionEvent.ACTION_DOWN) {
                 val currentTime = System.currentTimeMillis()
                 if (currentTime - lastTapTime < doubleTapTimeout) {
@@ -324,23 +444,26 @@ class MyWallpaperService : WallpaperService() {
                     lastTapTime = currentTime
                 }
             }
-            return super.onTouchEvent(event)
+            super.onTouchEvent(event)
         }
         
         private fun skipToNextWallpaper() {
             if (slideshowImages.isEmpty()) return
             
-            // Cancel current timer and animation
-            handler.removeCallbacks(updateImageRunnable)
+            // Cancel current timer and any ongoing animation to fully reset
+            sharedHandler.removeCallbacks(sharedUpdateImageRunnable)
+            handler.removeCallbacks(animationRunnable)
             
             // Load and transition to next wallpaper
-            val newDrawable = loadDrawableFromUri(getNextImage())
+            val nextImageUri = getNextImage()
+            sharedCurrentImageUri = nextImageUri // Update shared state
+            val newDrawable = loadDrawableFromUri(nextImageUri)
             if (newDrawable != null) {
                 startTransition(newDrawable)
             }
             
-            // Restart the timer from now
-            handler.postDelayed(updateImageRunnable, slideshowInterval)
+            // Restart the timer from now (fresh countdown)
+            scheduleNextUpdate()
         }
 
         override fun onVisibilityChanged(visible: Boolean) {
@@ -355,8 +478,19 @@ class MyWallpaperService : WallpaperService() {
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
             super.onSurfaceDestroyed(holder)
-            handler.removeCallbacks(updateImageRunnable)
-            handler.removeCallbacks(animationRunnable)
+            
+            // Unregister this engine first
+            synchronized(engines) {
+                engines.remove(this)
+                
+                // Only remove callbacks if this was the LAST engine
+                // If there are other engines still active, they should keep the timer running
+                if (engines.isEmpty()) {
+                    sharedHandler.removeCallbacks(sharedUpdateImageRunnable)
+                    handler.removeCallbacks(animationRunnable)
+                }
+            }
+            
             settingsPrefs.unregisterOnSharedPreferenceChangeListener(settingsPrefsListener)
             albumPrefs.unregisterOnSharedPreferenceChangeListener(albumPrefsListener)
         }

@@ -12,7 +12,9 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -28,11 +30,48 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
 
     private lateinit var locationRuleAdapter: LocationRuleAdapter
 
-    private val requestPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { permissions ->
-        if (permissions[Manifest.permission.POST_NOTIFICATIONS] == true && permissions[Manifest.permission.ACCESS_BACKGROUND_LOCATION] == true) {
+    // Step 1: Request foreground location permissions
+    private val requestForegroundLocationLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { permissions ->
+        val fineLocationGranted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true
+        val coarseLocationGranted = permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        
+        if (fineLocationGranted || coarseLocationGranted) {
+            // Foreground location granted, now request background location
+            requestBackgroundLocationPermission()
+        } else {
+            Toast.makeText(requireContext(), "Location permission is required for location-based rules", Toast.LENGTH_LONG).show()
+            binding.enableLocationRulesSwitch.isChecked = false
+        }
+    }
+
+    // Step 2: Request background location permission (Android 10+)
+    private val requestBackgroundLocationLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        if (isGranted) {
+            // Also check for notification permission on Android 13+
+            checkNotificationPermissionAndStart()
+        } else {
+            AlertDialog.Builder(requireContext())
+                .setTitle("Background Location Required")
+                .setMessage("To change wallpapers based on your location, this app needs background location access. Please select 'Allow all the time' in the permission settings.")
+                .setPositiveButton("OK") { _, _ ->
+                    binding.enableLocationRulesSwitch.isChecked = false
+                }
+                .show()
+        }
+    }
+
+    // Step 3: Request notification permission (Android 13+)
+    private val requestNotificationLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        if (isGranted || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             startLocationService()
         } else {
-            // Handle permission denial
+            Toast.makeText(requireContext(), "Notification permission is needed to run location service", Toast.LENGTH_LONG).show()
             binding.enableLocationRulesSwitch.isChecked = false
         }
     }
@@ -49,7 +88,8 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
         super.onViewCreated(view, savedInstanceState)
 
         // Time-based rule setup
-        binding.randomOrderSwitch.setOnCheckedChangeListener { _, isChecked -> saveSettings() }
+        binding.randomOrderSwitch.setOnCheckedChangeListener { _, _ -> saveSettings() }
+        binding.doubleTapSwitch.setOnCheckedChangeListener { _, _ -> saveSettings() }
         ArrayAdapter.createFromResource(
             requireContext(),
             R.array.time_units,
@@ -97,6 +137,7 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
         val intervalValue = binding.intervalValueEditText.text.toString().toIntOrNull() ?: 0
         val intervalUnitPosition = binding.intervalUnitSpinner.selectedItemPosition
         val isRandom = binding.randomOrderSwitch.isChecked
+        val doubleTapEnabled = binding.doubleTapSwitch.isChecked
         
         // Save to SharedPreferences
         val sharedPreferences = requireContext().getSharedPreferences("wallpaper_settings", android.content.Context.MODE_PRIVATE)
@@ -104,6 +145,7 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
             putInt("interval_value", intervalValue)
             putInt("interval_unit", intervalUnitPosition) // 0=seconds, 1=minutes, 2=hours
             putBoolean("random_order", isRandom)
+            putBoolean("double_tap_enabled", doubleTapEnabled)
             apply()
         }
     }
@@ -113,10 +155,12 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
         val intervalValue = sharedPreferences.getInt("interval_value", 5)
         val intervalUnit = sharedPreferences.getInt("interval_unit", 1) // Default to minutes
         val isRandom = sharedPreferences.getBoolean("random_order", false)
+        val doubleTapEnabled = sharedPreferences.getBoolean("double_tap_enabled", true)
         
         binding.intervalValueEditText.setText(intervalValue.toString())
         binding.intervalUnitSpinner.setSelection(intervalUnit)
         binding.randomOrderSwitch.isChecked = isRandom
+        binding.doubleTapSwitch.isChecked = doubleTapEnabled
     }
 
     private fun loadLocationRules() {
@@ -125,18 +169,73 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
     }
 
     private fun checkPermissionsAndStartService() {
-        val permissionsToRequest = mutableListOf<String>()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                permissionsToRequest.add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }
-        if (ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.ACCESS_BACKGROUND_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-            permissionsToRequest.add(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-        }
+        // Step 1: Check if foreground location permissions are granted
+        val hasFineLocation = ContextCompat.checkSelfPermission(
+            requireContext(), 
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        
+        val hasCoarseLocation = ContextCompat.checkSelfPermission(
+            requireContext(),
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
 
-        if (permissionsToRequest.isNotEmpty()) {
-            requestPermissionLauncher.launch(permissionsToRequest.toTypedArray())
+        if (!hasFineLocation && !hasCoarseLocation) {
+            // Request foreground location first
+            requestForegroundLocationLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
+        } else {
+            // Foreground location already granted, check background
+            requestBackgroundLocationPermission()
+        }
+    }
+
+    private fun requestBackgroundLocationPermission() {
+        // Android 10 (API 29) and above require background location permission
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val hasBackgroundLocation = ContextCompat.checkSelfPermission(
+                requireContext(),
+                Manifest.permission.ACCESS_BACKGROUND_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+
+            if (!hasBackgroundLocation) {
+                // Show explanation before requesting
+                AlertDialog.Builder(requireContext())
+                    .setTitle("Background Location Needed")
+                    .setMessage("To change wallpapers based on your location even when the app is closed, please grant 'Allow all the time' permission in the next screen.")
+                    .setPositiveButton("Continue") { _, _ ->
+                        requestBackgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                    }
+                    .setNegativeButton("Cancel") { _, _ ->
+                        binding.enableLocationRulesSwitch.isChecked = false
+                    }
+                    .show()
+            } else {
+                checkNotificationPermissionAndStart()
+            }
+        } else {
+            // Below Android 10, foreground location is sufficient
+            checkNotificationPermissionAndStart()
+        }
+    }
+
+    private fun checkNotificationPermissionAndStart() {
+        // Android 13 (API 33) and above require notification permission for foreground services
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val hasNotificationPermission = ContextCompat.checkSelfPermission(
+                requireContext(),
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+
+            if (!hasNotificationPermission) {
+                requestNotificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                startLocationService()
+            }
         } else {
             startLocationService()
         }
