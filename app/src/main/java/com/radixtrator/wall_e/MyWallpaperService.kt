@@ -1,5 +1,6 @@
 package com.radixtrator.wall_e
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Bitmap
@@ -25,9 +26,6 @@ class MyWallpaperService : WallpaperService() {
     companion object {
         // Shared state across all engines (for foldable devices with multiple screens)
         private var sharedCurrentImageUri: String? = null
-        private var sharedPreviousImageUri: String? = null
-        private var sharedIsAnimating = false
-        private var sharedAnimationStartTime = 0L
         private val engines = mutableListOf<MyWallpaperEngine>()
         
         // Shared handler for timer - survives across engine creation/destruction
@@ -51,7 +49,6 @@ class MyWallpaperService : WallpaperService() {
     private inner class MyWallpaperEngine : Engine() {
 
         private var currentDrawable: Drawable? = null
-        private var previousDrawable: Drawable? = null
         private val handler = Handler(Looper.getMainLooper())
         private var slideshowImages = mutableListOf<String>()
         private var shuffledQueue = mutableListOf<String>() // For random order without repeats
@@ -62,13 +59,6 @@ class MyWallpaperService : WallpaperService() {
         private var doubleTapEnabled = true
         private lateinit var settingsPrefs: SharedPreferences
         private lateinit var albumPrefs: SharedPreferences
-        
-        // Animation properties
-        private var isAnimating = false
-        private var animationAlpha = 0f
-        private val animationDuration = 500L // 500ms for smooth, luxurious fade
-        private val animationFrameDelay = 16L // 60fps - smooth and efficient
-        private val animationInterpolator = AccelerateDecelerateInterpolator() // Easing for natural motion
         
         // Double tap detection
         private var lastTapTime = 0L
@@ -147,44 +137,14 @@ class MyWallpaperService : WallpaperService() {
             }
         }
         
-        private val animationRunnable = object : Runnable {
-            override fun run() {
-                if (!isAnimating) return
-                
-                val elapsed = System.currentTimeMillis() - animationStartTime
-                val linearProgress = (elapsed.toFloat() / animationDuration).coerceIn(0f, 1f)
-                
-                // Apply interpolator for smooth easing (slow-in, fast-middle, slow-out)
-                animationAlpha = animationInterpolator.getInterpolation(linearProgress)
-                
-                if (isVisible) {
-                    drawFrame()
-                }
-                
-                if (linearProgress >= 1f) {
-                    // Animation complete
-                    isAnimating = false
-                    previousDrawable = null
-                    animationAlpha = 1f
-                } else {
-                    // Continue animation
-                    handler.postDelayed(this, animationFrameDelay)
-                }
-            }
-        }
-        
-        private var animationStartTime = 0L
-        
         private fun startTransition(newDrawable: Drawable) {
-            // Store the current drawable as previous for fade-out
-            previousDrawable = currentDrawable
+            // Just change the wallpaper immediately, no animation
             currentDrawable = newDrawable
             
-            // Start the fade animation
-            isAnimating = true
-            animationAlpha = 0f
-            animationStartTime = System.currentTimeMillis()
-            handler.post(animationRunnable)
+            // Draw the new wallpaper
+            if (isVisible) {
+                drawFrame()
+            }
             
             // Sync with all other engines (for multi-screen support)
             syncTransitionToOtherEngines()
@@ -195,18 +155,6 @@ class MyWallpaperService : WallpaperService() {
             if (engines.size <= 1) return
             
             synchronized(engines) {
-                // Update shared state
-                sharedPreviousImageUri = sharedCurrentImageUri
-                sharedCurrentImageUri = if (currentDrawable is BitmapDrawable) {
-                    // We need to track the URI, not the drawable
-                    // The URI is already tracked in the updateImageRunnable and skipToNextWallpaper
-                    sharedCurrentImageUri
-                } else {
-                    sharedCurrentImageUri
-                }
-                sharedIsAnimating = isAnimating
-                sharedAnimationStartTime = animationStartTime
-                
                 // Notify all other engines to sync
                 engines.forEach { engine ->
                     if (engine != this) {
@@ -218,21 +166,7 @@ class MyWallpaperService : WallpaperService() {
         
         private fun syncFromSharedState() {
             if (sharedCurrentImageUri != null) {
-                previousDrawable = currentDrawable
                 currentDrawable = loadDrawableFromUri(sharedCurrentImageUri!!)
-                
-                if (sharedIsAnimating) {
-                    isAnimating = true
-                    animationStartTime = sharedAnimationStartTime
-                    // Calculate current alpha based on shared animation start time
-                    val elapsed = System.currentTimeMillis() - animationStartTime
-                    val linearProgress = (elapsed.toFloat() / animationDuration).coerceIn(0f, 1f)
-                    animationAlpha = animationInterpolator.getInterpolation(linearProgress)
-                    
-                    if (linearProgress < 1f) {
-                        handler.post(animationRunnable)
-                    }
-                }
                 
                 if (isVisible) {
                     drawFrame()
@@ -277,12 +211,6 @@ class MyWallpaperService : WallpaperService() {
             if (sharedCurrentImageUri != null && slideshowImages.isNotEmpty()) {
                 // Sync with existing wallpaper on other screen
                 currentDrawable = loadDrawableFromUri(sharedCurrentImageUri!!)
-                if (sharedIsAnimating && sharedPreviousImageUri != null) {
-                    previousDrawable = loadDrawableFromUri(sharedPreviousImageUri!!)
-                    isAnimating = true
-                    animationStartTime = sharedAnimationStartTime
-                    handler.post(animationRunnable)
-                }
                 drawFrame()
                 // Start timer if this is the first engine OR if no timer is currently running
                 scheduleNextUpdate()
@@ -385,23 +313,8 @@ class MyWallpaperService : WallpaperService() {
             try {
                 canvas = holder.lockCanvas()
                 if (canvas != null) {
-                    if (isAnimating && previousDrawable != null && currentDrawable != null) {
-                        // Draw cross-fade animation with center-crop
-                        val prevBounds = calculateCenterCropBounds(previousDrawable!!, canvas.width, canvas.height)
-                        val currBounds = calculateCenterCropBounds(currentDrawable!!, canvas.width, canvas.height)
-                        
-                        previousDrawable?.bounds = prevBounds
-                        currentDrawable?.bounds = currBounds
-                        
-                        // Draw previous image (fading out)
-                        previousDrawable?.alpha = ((1f - animationAlpha) * 255).toInt()
-                        previousDrawable?.draw(canvas)
-                        
-                        // Draw current image (fading in)
-                        currentDrawable?.alpha = (animationAlpha * 255).toInt()
-                        currentDrawable?.draw(canvas)
-                    } else if (currentDrawable != null) {
-                        // Draw current image at full opacity with center-crop
+                    if (currentDrawable != null) {
+                        // Draw current wallpaper at full opacity with center-crop
                         val bounds = calculateCenterCropBounds(currentDrawable!!, canvas.width, canvas.height)
                         currentDrawable?.bounds = bounds
                         currentDrawable?.alpha = 255
@@ -450,9 +363,8 @@ class MyWallpaperService : WallpaperService() {
         private fun skipToNextWallpaper() {
             if (slideshowImages.isEmpty()) return
             
-            // Cancel current timer and any ongoing animation to fully reset
+            // Cancel current timer to reset
             sharedHandler.removeCallbacks(sharedUpdateImageRunnable)
-            handler.removeCallbacks(animationRunnable)
             
             // Load and transition to next wallpaper
             val nextImageUri = getNextImage()
@@ -487,7 +399,6 @@ class MyWallpaperService : WallpaperService() {
                 // If there are other engines still active, they should keep the timer running
                 if (engines.isEmpty()) {
                     sharedHandler.removeCallbacks(sharedUpdateImageRunnable)
-                    handler.removeCallbacks(animationRunnable)
                 }
             }
             
