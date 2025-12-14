@@ -6,6 +6,7 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.preference.PreferenceManager
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -14,18 +15,20 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationServices
-import com.google.android.gms.maps.CameraUpdateFactory
-import com.google.android.gms.maps.GoogleMap
-import com.google.android.gms.maps.OnMapReadyCallback
-import com.google.android.gms.maps.SupportMapFragment
-import com.google.android.gms.maps.model.LatLng
 import com.radixtrator.wall_e.databinding.ActivityMapBinding
+import org.osmdroid.config.Configuration
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.util.GeoPoint
+import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider
+import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
 
-class MapActivity : AppCompatActivity(), OnMapReadyCallback {
+class MapActivity : AppCompatActivity() {
 
-    private lateinit var mMap: GoogleMap
+    private lateinit var mapView: MapView
     private lateinit var binding: ActivityMapBinding
     private lateinit var fusedLocationClient: FusedLocationProviderClient
+    private lateinit var myLocationOverlay: MyLocationNewOverlay
 
     private val locationPermissionRequest = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -38,13 +41,22 @@ class MapActivity : AppCompatActivity(), OnMapReadyCallback {
                 enableMyLocation()
             }
             else -> {
-                // No location access granted.
+                // No location access granted - show default location
+                mapView.controller.setCenter(GeoPoint(0.0, 0.0))
             }
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        try {
+            // Initialize osmdroid configuration
+            Configuration.getInstance().load(this, PreferenceManager.getDefaultSharedPreferences(this))
+            Configuration.getInstance().userAgentValue = packageName
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
 
         // Enable edge-to-edge display
         enableEdgeToEdge()
@@ -66,23 +78,28 @@ class MapActivity : AppCompatActivity(), OnMapReadyCallback {
             windowInsets
         }
 
-        val mapFragment = supportFragmentManager
-            .findFragmentById(R.id.map) as SupportMapFragment
-        mapFragment.getMapAsync(this)
+        // Set up the map
+        mapView = binding.map
+        mapView.setTileSource(TileSourceFactory.MAPNIK)
+        mapView.setMultiTouchControls(true)
+        mapView.controller.setZoom(15.0)
 
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
 
+        // Set up my location overlay
+        myLocationOverlay = MyLocationNewOverlay(GpsMyLocationProvider(this), mapView)
+        myLocationOverlay.enableMyLocation()
+        mapView.overlays.add(myLocationOverlay)
+
         binding.selectLocationButton.setOnClickListener {
+            val center = mapView.mapCenter as GeoPoint
             val intent = Intent()
-            intent.putExtra("latitude", mMap.cameraPosition.target.latitude)
-            intent.putExtra("longitude", mMap.cameraPosition.target.longitude)
+            intent.putExtra("latitude", center.latitude)
+            intent.putExtra("longitude", center.longitude)
             setResult(Activity.RESULT_OK, intent)
             finish()
         }
-    }
 
-    override fun onMapReady(googleMap: GoogleMap) {
-        mMap = googleMap
         enableMyLocation()
     }
 
@@ -96,11 +113,17 @@ class MapActivity : AppCompatActivity(), OnMapReadyCallback {
                 Manifest.permission.ACCESS_COARSE_LOCATION
             ) == PackageManager.PERMISSION_GRANTED
         ) {
-            mMap.isMyLocationEnabled = true
+            myLocationOverlay.enableMyLocation()
+            myLocationOverlay.enableFollowLocation()
+            
             fusedLocationClient.lastLocation.addOnSuccessListener { location ->
                 if (location != null) {
-                    val currentLatLng = LatLng(location.latitude, location.longitude)
-                    mMap.moveCamera(CameraUpdateFactory.newLatLngZoom(currentLatLng, 15f))
+                    val currentLocation = GeoPoint(location.latitude, location.longitude)
+                    mapView.controller.setCenter(currentLocation)
+                    mapView.controller.setZoom(15.0)
+                } else {
+                    // Default location if no location available
+                    mapView.controller.setCenter(GeoPoint(0.0, 0.0))
                 }
             }
         } else {
@@ -111,5 +134,15 @@ class MapActivity : AppCompatActivity(), OnMapReadyCallback {
                 )
             )
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        mapView.onResume()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        mapView.onPause()
     }
 }

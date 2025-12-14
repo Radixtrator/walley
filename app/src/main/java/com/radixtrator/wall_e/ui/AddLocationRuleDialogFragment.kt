@@ -22,7 +22,9 @@ import com.radixtrator.wall_e.data.LocationRule
 
 class AddLocationRuleDialogFragment : DialogFragment() {
 
-    private val albumViewModel: AlbumViewModel by activityViewModels()
+    private val albumViewModel: AlbumViewModel by activityViewModels {
+        AlbumViewModelFactory(requireActivity().application)
+    }
     private var selectedLatitude: Double = 0.0
     private var selectedLongitude: Double = 0.0
     private var dialogView: View? = null

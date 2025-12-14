@@ -70,6 +70,17 @@ class AlbumViewModel(application: Application) : ViewModel() {
         }
     }
 
+    fun renameAlbum(albumId: Long, newName: String) {
+        val currentAlbums = _albums.value ?: mutableListOf()
+        val albumIndex = currentAlbums.indexOfFirst { it.id == albumId }
+        if (albumIndex != -1) {
+            val album = currentAlbums[albumIndex]
+            currentAlbums[albumIndex] = album.copy(name = newName)
+            _albums.value = currentAlbums
+            saveAlbums()
+        }
+    }
+
     fun deleteAlbum(albumId: Long) {
         val currentAlbums = _albums.value ?: mutableListOf()
         currentAlbums.removeAll { it.id == albumId }

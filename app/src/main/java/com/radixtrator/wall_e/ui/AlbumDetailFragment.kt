@@ -12,6 +12,7 @@ import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -176,6 +177,10 @@ class AlbumDetailFragment : Fragment() {
         binding.addImagesFab.setOnClickListener {
             checkPermissionAndShowDialog()
         }
+        
+        binding.albumNameTitle.setOnClickListener {
+            showRenameDialog()
+        }
     }
 
     private fun checkPermissionAndShowDialog() {
@@ -269,6 +274,36 @@ class AlbumDetailFragment : Fragment() {
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    private fun showRenameDialog() {
+        val album = albumViewModel.getAlbumById(albumId) ?: return
+        
+        val editText = EditText(requireContext()).apply {
+            setText(album.name)
+            hint = "Album name"
+            setPadding(48, 32, 48, 32)
+            // Select all text for easy replacement
+            selectAll()
+        }
+        
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle("Rename Album")
+            .setView(editText)
+            .setPositiveButton("Rename") { _, _ ->
+                val newName = editText.text.toString().trim()
+                if (newName.isNotEmpty()) {
+                    albumViewModel.renameAlbum(albumId, newName)
+                    Toast.makeText(context, "Album renamed", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Album name cannot be empty", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+        
+        // Focus the EditText and show keyboard
+        editText.requestFocus()
     }
 
     override fun onDestroyView() {
