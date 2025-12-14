@@ -3,6 +3,7 @@ package com.radixtrator.wall_e.ui
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.text.Editable
@@ -17,7 +18,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
+import androidx.fragment.app.activityViewModels
 import androidx.recyclerview.widget.LinearLayoutManager
+import com.bumptech.glide.Glide
 import com.radixtrator.wall_e.LocationRuleService
 import com.radixtrator.wall_e.R
 import com.radixtrator.wall_e.data.LocationRule
@@ -29,6 +32,10 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
     private val binding get() = _binding!!
 
     private lateinit var locationRuleAdapter: LocationRuleAdapter
+    
+    private val albumViewModel: AlbumViewModel by activityViewModels {
+        AlbumViewModelFactory(requireActivity().application)
+    }
 
     // Step 1: Request foreground location permissions
     private val requestForegroundLocationLauncher = registerForActivityResult(
@@ -87,10 +94,19 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
+        // Current wallpaper banner setup
+        setupCurrentWallpaperBanner()
+
         // Time-based rule setup
         binding.randomOrderSwitch.setOnCheckedChangeListener { _, _ -> saveSettings() }
         binding.doubleTapSwitch.setOnCheckedChangeListener { _, _ -> saveSettings() }
-        binding.blurLockscreenSwitch.setOnCheckedChangeListener { _, _ -> saveSettings() }
+        binding.blurLockscreenSwitch.setOnCheckedChangeListener { _, isChecked ->
+            // Show/hide blur strength slider based on switch state
+            binding.blurStrengthLabel.visibility = if (isChecked) View.VISIBLE else View.GONE
+            binding.blurStrengthValue.visibility = if (isChecked) View.VISIBLE else View.GONE
+            binding.blurStrengthSlider.visibility = if (isChecked) View.VISIBLE else View.GONE
+            saveSettings()
+        }
         binding.blurStrengthSlider.addOnChangeListener { _, value, _ ->
             binding.blurStrengthValue.text = value.toInt().toString()
             saveSettings()
@@ -175,6 +191,47 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
         binding.blurLockscreenSwitch.isChecked = blurLockscreen
         binding.blurStrengthSlider.value = blurStrength.toFloat()
         binding.blurStrengthValue.text = blurStrength.toString()
+        
+        // Set initial visibility of blur strength controls
+        binding.blurStrengthLabel.visibility = if (blurLockscreen) View.VISIBLE else View.GONE
+        binding.blurStrengthValue.visibility = if (blurLockscreen) View.VISIBLE else View.GONE
+        binding.blurStrengthSlider.visibility = if (blurLockscreen) View.VISIBLE else View.GONE
+    }
+
+    private fun setupCurrentWallpaperBanner() {
+        // Get current wallpaper URI from shared preferences
+        val sharedPreferences = requireContext().getSharedPreferences("wallpaper_settings", android.content.Context.MODE_PRIVATE)
+        val currentWallpaperUri = sharedPreferences.getString("current_wallpaper_uri", null)
+        
+        if (currentWallpaperUri != null) {
+            // Load thumbnail
+            Glide.with(this)
+                .load(Uri.parse(currentWallpaperUri))
+                .thumbnail(0.1f)
+                .centerCrop()
+                .into(binding.currentWallpaperThumbnail)
+            
+            // Update info text
+            val fileName = Uri.parse(currentWallpaperUri).lastPathSegment ?: "Unknown"
+            binding.currentWallpaperInfo.text = fileName
+            
+            // Set click listener to open in file explorer/gallery
+            binding.goToCurrentButton.isEnabled = true
+            binding.goToCurrentButton.setOnClickListener {
+                try {
+                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(Uri.parse(currentWallpaperUri), "image/*")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    startActivity(intent)
+                } catch (e: Exception) {
+                    Toast.makeText(requireContext(), "Could not open file: ${e.message}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        } else {
+            binding.currentWallpaperInfo.text = "No wallpaper set"
+            binding.goToCurrentButton.isEnabled = false
+        }
     }
 
     private fun loadLocationRules() {
@@ -263,6 +320,12 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
     private fun stopLocationService() {
         val intent = Intent(context, LocationRuleService::class.java)
         context?.stopService(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Refresh current wallpaper banner when returning to settings
+        setupCurrentWallpaperBanner()
     }
 
     override fun onLocationRuleAdded(rule: LocationRule) {

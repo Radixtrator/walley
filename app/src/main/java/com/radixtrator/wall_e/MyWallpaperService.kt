@@ -186,7 +186,7 @@ class MyWallpaperService : WallpaperService() {
                 sharedCurrentImageUri = nextImageUri // Update shared state
                 val newDrawable = loadDrawableFromUri(nextImageUri)
                 if (newDrawable != null) {
-                    startTransition(newDrawable)
+                    startTransition(newDrawable, nextImageUri)
                 } else {
                     Log.e("WallE", "Failed to load drawable for: $nextImageUri")
                 }
@@ -231,9 +231,12 @@ class MyWallpaperService : WallpaperService() {
             }
         }
         
-        private fun startTransition(newDrawable: Drawable) {
+        private fun startTransition(newDrawable: Drawable, imageUri: String) {
             // Just change the wallpaper immediately, no animation
             currentDrawable = newDrawable
+            
+            // Save current wallpaper URI to SharedPreferences
+            settingsPrefs.edit().putString("current_wallpaper_uri", imageUri).apply()
             
             // Clear cached blur when wallpaper changes
             cachedBlurredBitmap?.recycle()
@@ -359,6 +362,10 @@ class MyWallpaperService : WallpaperService() {
                 val nextImageUri = getNextImage()
                 sharedCurrentImageUri = nextImageUri
                 currentDrawable = loadDrawableFromUri(nextImageUri)
+                
+                // Save initial wallpaper URI
+                settingsPrefs.edit().putString("current_wallpaper_uri", nextImageUri).apply()
+                
                 drawFrame()
                 // Start the slideshow (only first engine)
                 scheduleNextUpdate()
@@ -636,7 +643,7 @@ class MyWallpaperService : WallpaperService() {
             sharedCurrentImageUri = nextImageUri // Update shared state
             val newDrawable = loadDrawableFromUri(nextImageUri)
             if (newDrawable != null) {
-                startTransition(newDrawable)
+                startTransition(newDrawable, nextImageUri)
             }
             
             // Restart the timer from now (fresh countdown)

@@ -55,7 +55,7 @@ class MainActivity : AppCompatActivity(),
         TabLayoutMediator(tabLayout, viewPager) { tab, position ->
             tab.text = when (position) {
                 0 -> "Settings"
-                1 -> "Album Management"
+                1 -> "Albums"
                 else -> null
             }
         }.attach()

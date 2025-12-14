@@ -1,8 +1,12 @@
 package com.radixtrator.wall_e.ui
 
+import android.net.Uri
 import android.view.LayoutInflater
+import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
+import com.bumptech.glide.Glide
+import com.radixtrator.wall_e.R
 import com.radixtrator.wall_e.data.Album
 import com.radixtrator.wall_e.databinding.ItemAlbumBinding
 
@@ -38,8 +42,37 @@ class AlbumAdapter(
             binding.albumName.text = album.name
             binding.slideshowCheckbox.isChecked = album.isInSlideshow
             
-            // Click on album name to open details
-            binding.albumName.setOnClickListener {
+            // Show image count
+            val imageCount = album.imageUris.size
+            binding.albumImageCount.text = if (imageCount == 1) {
+                "1 image"
+            } else {
+                "$imageCount images"
+            }
+            
+            // Show slideshow status
+            if (album.isInSlideshow) {
+                binding.slideshowStatus.visibility = View.VISIBLE
+                binding.slideshowStatus.text = "In Slideshow"
+            } else {
+                binding.slideshowStatus.visibility = View.GONE
+            }
+            
+            // Load thumbnail from first image
+            if (album.imageUris.isNotEmpty()) {
+                Glide.with(binding.root.context)
+                    .load(Uri.parse(album.imageUris.first()))
+                    .thumbnail(0.1f)
+                    .centerCrop()
+                    .placeholder(R.drawable.ic_launcher_background)
+                    .into(binding.albumThumbnail)
+            } else {
+                // Show placeholder if no images
+                binding.albumThumbnail.setImageResource(R.drawable.ic_launcher_background)
+            }
+            
+            // Click on card to open details
+            binding.root.setOnClickListener {
                 onAlbumClick(album)
             }
             
