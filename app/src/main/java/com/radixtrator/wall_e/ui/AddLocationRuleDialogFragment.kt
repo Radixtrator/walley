@@ -14,6 +14,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.activityViewModels
+import com.google.android.material.slider.Slider
 import com.google.android.material.switchmaterial.SwitchMaterial
 import com.radixtrator.wall_e.MapActivity
 import com.radixtrator.wall_e.R
@@ -27,6 +28,7 @@ class AddLocationRuleDialogFragment : DialogFragment() {
     }
     private var selectedLatitude: Double = 0.0
     private var selectedLongitude: Double = 0.0
+    private var selectedRadiusMeters: Float = 100f
     private var dialogView: View? = null
     private var addButton: Button? = null
     private var locationNameEditText: EditText? = null
@@ -66,6 +68,18 @@ class AddLocationRuleDialogFragment : DialogFragment() {
         val albumListView = view.findViewById<ListView>(R.id.album_list_view)
         val noAlbumsTextView = view.findViewById<TextView>(R.id.no_albums_text_view)
         val selectLocationButton = view.findViewById<Button>(R.id.select_location_button)
+        val radiusSlider = view.findViewById<Slider>(R.id.radius_slider)
+        val radiusValueText = view.findViewById<TextView>(R.id.radius_value)
+
+        // Set up radius slider
+        radiusSlider.addOnChangeListener { _, value, _ ->
+            selectedRadiusMeters = value
+            radiusValueText.text = if (value >= 1000) {
+                String.format("%.1f km", value / 1000)
+            } else {
+                "${value.toInt()} meters"
+            }
+        }
 
         var albums: List<Album> = emptyList()
 
@@ -86,7 +100,8 @@ class AddLocationRuleDialogFragment : DialogFragment() {
                         selectedLatitude, 
                         selectedLongitude, 
                         triggerOnArrive, 
-                        selectedAlbumIds.toList()
+                        selectedAlbumIds.toList(),
+                        selectedRadiusMeters
                     )
                     // Use parentFragment to get the SettingsFragment (since this is shown via childFragmentManager)
                     val listener = parentFragment as? AddLocationRuleDialogListener

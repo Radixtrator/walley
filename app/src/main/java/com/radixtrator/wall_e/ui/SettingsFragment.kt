@@ -36,6 +36,10 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
     private val albumViewModel: AlbumViewModel by activityViewModels {
         AlbumViewModelFactory(requireActivity().application)
     }
+    
+    private val locationRuleViewModel: LocationRuleViewModel by activityViewModels {
+        LocationRuleViewModelFactory(requireActivity().application)
+    }
 
     // Step 1: Request foreground location permissions
     private val requestForegroundLocationLauncher = registerForActivityResult(
@@ -235,8 +239,9 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
     }
 
     private fun loadLocationRules() {
-        // TODO: Load persisted rules
-        locationRuleAdapter.updateRules(emptyList())
+        locationRuleViewModel.locationRules.observe(viewLifecycleOwner) { rules ->
+            locationRuleAdapter.updateRules(rules)
+        }
     }
 
     private fun checkPermissionsAndStartService() {
@@ -329,7 +334,7 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
     }
 
     override fun onLocationRuleAdded(rule: LocationRule) {
-        locationRuleAdapter.addRule(rule)
+        locationRuleViewModel.addLocationRule(rule)
     }
 
     override fun onDestroyView() {

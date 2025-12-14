@@ -38,7 +38,14 @@ class LocationRuleAdapter : RecyclerView.Adapter<LocationRuleAdapter.LocationRul
         fun bind(rule: LocationRule) {
             binding.locationName.text = rule.locationName
             binding.triggerType.text = if (rule.triggerOnArrive) "On Arrive" else "On Leave"
-            binding.albumName.text = "${rule.albumIds.size} albums selected"
+            
+            val radiusText = if (rule.radiusMeters >= 1000) {
+                String.format("%.1f km", rule.radiusMeters / 1000)
+            } else {
+                "${rule.radiusMeters.toInt()}m"
+            }
+            
+            binding.albumName.text = "${rule.albumIds.size} albums • $radiusText radius"
         }
     }
 }

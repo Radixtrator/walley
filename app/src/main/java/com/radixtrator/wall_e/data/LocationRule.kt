@@ -6,5 +6,6 @@ data class LocationRule(
     val latitude: Double,
     val longitude: Double,
     val triggerOnArrive: Boolean,
-    val albumIds: List<Long>
+    val albumIds: List<Long>,
+    val radiusMeters: Float = 100f  // Default 100 meters
 )
