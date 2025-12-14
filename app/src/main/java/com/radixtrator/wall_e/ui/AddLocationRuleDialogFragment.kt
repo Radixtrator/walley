@@ -65,11 +65,23 @@ class AddLocationRuleDialogFragment : DialogFragment() {
 
         locationNameEditText = view.findViewById<EditText>(R.id.location_name_edit_text)
         val triggerSwitch = view.findViewById<SwitchMaterial>(R.id.trigger_switch)
+        val triggerDescription = view.findViewById<TextView>(R.id.trigger_description)
         val albumListView = view.findViewById<ListView>(R.id.album_list_view)
         val noAlbumsTextView = view.findViewById<TextView>(R.id.no_albums_text_view)
         val selectLocationButton = view.findViewById<Button>(R.id.select_location_button)
         val radiusSlider = view.findViewById<Slider>(R.id.radius_slider)
         val radiusValueText = view.findViewById<TextView>(R.id.radius_value)
+
+        // Set up trigger switch with dynamic labels
+        triggerSwitch.setOnCheckedChangeListener { _, isChecked ->
+            if (isChecked) {
+                triggerSwitch.text = "When Arriving"
+                triggerDescription.text = "Albums activate when you enter this location"
+            } else {
+                triggerSwitch.text = "When Leaving"
+                triggerDescription.text = "Albums activate when you leave this location"
+            }
+        }
 
         // Set up radius slider
         radiusSlider.addOnChangeListener { _, value, _ ->

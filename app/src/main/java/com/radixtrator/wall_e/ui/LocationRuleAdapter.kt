@@ -37,7 +37,11 @@ class LocationRuleAdapter : RecyclerView.Adapter<LocationRuleAdapter.LocationRul
     inner class LocationRuleViewHolder(private val binding: ItemLocationRuleBinding) : RecyclerView.ViewHolder(binding.root) {
         fun bind(rule: LocationRule) {
             binding.locationName.text = rule.locationName
-            binding.triggerType.text = if (rule.triggerOnArrive) "On Arrive" else "On Leave"
+            binding.triggerType.text = if (rule.triggerOnArrive) {
+                "▶ Activates when arriving"
+            } else {
+                "◀ Activates when leaving"
+            }
             
             val radiusText = if (rule.radiusMeters >= 1000) {
                 String.format("%.1f km", rule.radiusMeters / 1000)
