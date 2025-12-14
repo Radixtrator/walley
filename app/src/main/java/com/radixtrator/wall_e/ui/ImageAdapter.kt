@@ -4,6 +4,8 @@ import android.net.Uri
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
+import com.bumptech.glide.Glide
+import com.bumptech.glide.load.engine.DiskCacheStrategy
 import com.radixtrator.wall_e.databinding.ItemImageBinding
 
 class ImageAdapter(
@@ -33,7 +35,14 @@ class ImageAdapter(
 
     inner class ImageViewHolder(private val binding: ItemImageBinding) : RecyclerView.ViewHolder(binding.root) {
         fun bind(imageUri: String) {
-            binding.imageView.setImageURI(Uri.parse(imageUri))
+            // Load image efficiently with Glide
+            Glide.with(binding.root.context)
+                .load(Uri.parse(imageUri))
+                .thumbnail(0.1f)  // Load a 10% thumbnail first for instant display
+                .diskCacheStrategy(DiskCacheStrategy.ALL)  // Cache both original & resized
+                .centerCrop()
+                .into(binding.imageView)
+            
             binding.deleteButton.setOnClickListener {
                 onDeleteClick(imageUri)
             }

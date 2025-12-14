@@ -47,6 +47,10 @@ class MyWallpaperService : WallpaperService() {
         
         // Keep handler for UI updates and short delays, but use AlarmManager for main timer
         private val sharedHandler = Handler(Looper.getMainLooper())
+        
+        // Global broadcast receiver to handle alarms even when engines are sleeping
+        private var globalReceiver: BroadcastReceiver? = null
+        private var isGlobalReceiverRegistered = false
     }
 
     override fun onCreateEngine(): Engine {
@@ -71,34 +75,48 @@ class MyWallpaperService : WallpaperService() {
         private lateinit var albumPrefs: SharedPreferences
         private lateinit var alarmManager: AlarmManager
         private var pendingIntent: PendingIntent? = null
+        private var isKeyguardGoingAway = false // Track when unlocking
         
         // Double tap detection
         private var lastTapTime = 0L
         private val doubleTapTimeout = 300L // 300ms window for double tap
         
-        // Broadcast receiver for wallpaper updates via AlarmManager
-        private val wallpaperUpdateReceiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context?, intent: Intent?) {
-                if (intent?.action == ACTION_UPDATE_WALLPAPER) {
-                    Log.d("WallE", "AlarmManager triggered wallpaper update")
-                    executeScheduledUpdate()
-                }
-            }
-        }
-        
-        // Broadcast receiver for screen state changes
+        // Screen state receiver for blur detection (per-engine)
         private val screenStateReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 when (intent?.action) {
-                    Intent.ACTION_SCREEN_ON, Intent.ACTION_SCREEN_OFF, 
-                    Intent.ACTION_USER_PRESENT -> {
-                        // Screen state changed, redraw with blur if needed
+                    Intent.ACTION_SCREEN_OFF -> {
+                        // Screen turning off - reset unlock flag
+                        isKeyguardGoingAway = false
                         Log.d("WallE", "Screen state changed: ${intent.action}")
                         // Clear cached blur to force regeneration with new state
                         cachedBlurredBitmap?.recycle()
                         cachedBlurredBitmap = null
-                        // Single redraw with delay - more battery efficient
+                        // Multiple redraws with delays to catch keyguard state changes
+                        drawFrame() // Immediate
                         handler.postDelayed({ drawFrame() }, 100)
+                        handler.postDelayed({ drawFrame() }, 300)
+                        handler.postDelayed({ drawFrame() }, 500)
+                    }
+                    Intent.ACTION_SCREEN_ON -> {
+                        // Screen on - don't reset flag yet, wait for unlock confirmation
+                        Log.d("WallE", "Screen state changed: ${intent.action}")
+                        cachedBlurredBitmap?.recycle()
+                        cachedBlurredBitmap = null
+                        drawFrame()
+                        handler.postDelayed({ drawFrame() }, 100)
+                        handler.postDelayed({ drawFrame() }, 300)
+                        handler.postDelayed({ drawFrame() }, 500)
+                    }
+                    Intent.ACTION_USER_PRESENT -> {
+                        // User unlocked - keep isKeyguardGoingAway true
+                        Log.d("WallE", "Screen state changed: ${intent.action} (user unlocked)")
+                        cachedBlurredBitmap?.recycle()
+                        cachedBlurredBitmap = null
+                        drawFrame()
+                        handler.postDelayed({ drawFrame() }, 100)
+                        handler.postDelayed({ drawFrame() }, 300)
+                        handler.postDelayed({ drawFrame() }, 500)
                     }
                 }
             }
@@ -161,6 +179,7 @@ class MyWallpaperService : WallpaperService() {
 
         // Called by the shared timer runnable
         fun executeScheduledUpdate() {
+            Log.d("WallE", "executeScheduledUpdate called - images count: ${slideshowImages.size}")
             if (slideshowImages.isNotEmpty()) {
                 // Load the new wallpaper and start transition animation
                 val nextImageUri = getNextImage()
@@ -168,10 +187,14 @@ class MyWallpaperService : WallpaperService() {
                 val newDrawable = loadDrawableFromUri(nextImageUri)
                 if (newDrawable != null) {
                     startTransition(newDrawable)
+                } else {
+                    Log.e("WallE", "Failed to load drawable for: $nextImageUri")
                 }
                 
                 // Restart the timer after wallpaper change animation is complete
                 scheduleNextUpdate()
+            } else {
+                Log.w("WallE", "executeScheduledUpdate: No images in slideshow")
             }
         }
         
@@ -181,13 +204,13 @@ class MyWallpaperService : WallpaperService() {
             
             // Always schedule a fresh alarm if we have images
             if (slideshowImages.isNotEmpty()) {
-                // Create intent for the alarm
-                val intent = Intent(this@MyWallpaperService, MyWallpaperService::class.java).apply {
-                    action = ACTION_UPDATE_WALLPAPER
+                // Create intent for the global broadcast receiver
+                val intent = Intent(ACTION_UPDATE_WALLPAPER).apply {
+                    setPackage(applicationContext.packageName)
                 }
                 
                 pendingIntent = PendingIntent.getBroadcast(
-                    this@MyWallpaperService,
+                    applicationContext,
                     0,
                     intent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -204,7 +227,7 @@ class MyWallpaperService : WallpaperService() {
                     pendingIntent!!
                 )
                 
-                Log.d("WallE", "Scheduled next update in ${slideshowInterval}ms using AlarmManager")
+                Log.d("WallE", "Scheduled next update in ${slideshowInterval}ms (${slideshowInterval/1000}s) using AlarmManager")
             }
         }
         
@@ -276,16 +299,37 @@ class MyWallpaperService : WallpaperService() {
             // Initialize AlarmManager
             alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
             
-            // Register broadcast receivers
+            // Register global receiver only once (shared across all engines)
+            synchronized(MyWallpaperService::class.java) {
+                if (globalReceiver == null) {
+                    globalReceiver = object : BroadcastReceiver() {
+                        override fun onReceive(context: Context?, intent: Intent?) {
+                            if (intent?.action == ACTION_UPDATE_WALLPAPER) {
+                                Log.d("WallE", "Global receiver: AlarmManager triggered wallpaper update")
+                                // Trigger update on any active engine
+                                synchronized(engines) {
+                                    engines.firstOrNull()?.executeScheduledUpdate()
+                                }
+                            }
+                        }
+                    }
+                }
+                
+                if (!isGlobalReceiverRegistered) {
+                    val updateFilter = IntentFilter(ACTION_UPDATE_WALLPAPER)
+                    applicationContext.registerReceiver(globalReceiver, updateFilter, Context.RECEIVER_NOT_EXPORTED)
+                    isGlobalReceiverRegistered = true
+                    Log.d("WallE", "Global receiver registered")
+                }
+            }
+            
+            // Register screen state receiver (per-engine, for blur state)
             val screenFilter = IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_ON)
                 addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(Intent.ACTION_USER_PRESENT)
             }
             registerReceiver(screenStateReceiver, screenFilter, Context.RECEIVER_NOT_EXPORTED)
-            
-            val updateFilter = IntentFilter(ACTION_UPDATE_WALLPAPER)
-            registerReceiver(wallpaperUpdateReceiver, updateFilter, Context.RECEIVER_NOT_EXPORTED)
             
             settingsPrefs = getSharedPreferences("wallpaper_settings", Context.MODE_PRIVATE)
             albumPrefs = getSharedPreferences("album_prefs", Context.MODE_PRIVATE)
@@ -416,11 +460,34 @@ class MyWallpaperService : WallpaperService() {
                         val isKeyguardLocked = keyguardManager?.isKeyguardLocked ?: false
                         val isInteractive = powerManager?.isInteractive ?: true
                         
+                        // Check if device is truly secure-locked (requires unlock)
+                        val isDeviceSecure = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            keyguardManager?.isDeviceSecure ?: false
+                        } else {
+                            keyguardManager?.isKeyguardSecure ?: false
+                        }
+                        
+                        // If keyguard is going away, treat as unlocked
+                        val effectiveKeyguardLocked = if (isKeyguardGoingAway) {
+                            false
+                        } else {
+                            isKeyguardLocked
+                        }
+                        
                         // Blur if setting is on AND (keyguard locked OR screen not interactive)
                         // This should blur on both AOD (not interactive) and lock screen (interactive but locked)
-                        val shouldBlur = blurLockscreen && (isKeyguardLocked || !isInteractive)
+                        val shouldBlur = blurLockscreen && (effectiveKeyguardLocked || !isInteractive)
                         
-                        Log.d("WallE", "drawFrame: blurSetting=$blurLockscreen, keyguardLocked=$isKeyguardLocked, interactive=$isInteractive, shouldBlur=$shouldBlur, visible=$isVisible")
+                        Log.d("WallE", "=== BLUR STATE ===")
+                        Log.d("WallE", "blurSetting=$blurLockscreen")
+                        Log.d("WallE", "isKeyguardLocked=$isKeyguardLocked")
+                        Log.d("WallE", "isKeyguardGoingAway=$isKeyguardGoingAway")
+                        Log.d("WallE", "effectiveKeyguardLocked=$effectiveKeyguardLocked")
+                        Log.d("WallE", "isDeviceSecure=$isDeviceSecure")
+                        Log.d("WallE", "isInteractive=$isInteractive")
+                        Log.d("WallE", "shouldBlur=$shouldBlur")
+                        Log.d("WallE", "cachedBlur exists=${cachedBlurredBitmap != null}")
+                        Log.d("WallE", "==================")
                         
                         if (shouldBlur && currentDrawable is BitmapDrawable) {
                             // Apply blur effect - use cached version if available
@@ -434,6 +501,12 @@ class MyWallpaperService : WallpaperService() {
                             blurredDrawable.draw(canvas)
                             Log.d("WallE", "Blur applied!")
                         } else {
+                            // Clear cached blur when not needed (unlocked state)
+                            if (cachedBlurredBitmap != null) {
+                                cachedBlurredBitmap?.recycle()
+                                cachedBlurredBitmap = null
+                                Log.d("WallE", "Cleared cached blur (unlocked)")
+                            }
                             currentDrawable?.draw(canvas)
                         }
                     }
@@ -572,6 +645,16 @@ class MyWallpaperService : WallpaperService() {
 
         override fun onCommand(action: String?, x: Int, y: Int, z: Int, extras: android.os.Bundle?, resultRequested: Boolean): android.os.Bundle? {
             Log.d("WallE", "onCommand: action=$action")
+            
+            // Detect when keyguard is going away (unlocking)
+            if (action == "android.wallpaper.keyguardgoingaway") {
+                isKeyguardGoingAway = true
+                // Clear blur cache immediately
+                cachedBlurredBitmap?.recycle()
+                cachedBlurredBitmap = null
+                Log.d("WallE", "Keyguard going away - clearing blur")
+            }
+            
             // Redraw when we get a command (might happen during AOD transitions)
             drawFrame()
             return super.onCommand(action, x, y, z, extras, resultRequested)
@@ -581,17 +664,26 @@ class MyWallpaperService : WallpaperService() {
             super.onVisibilityChanged(visible)
             isVisible = visible
             // Redraw immediately when visibility changes to apply blur if needed
-            drawFrame()
+            if (visible) {
+                // Clear cached blur when becoming visible to ensure fresh state check
+                cachedBlurredBitmap?.recycle()
+                cachedBlurredBitmap = null
+                drawFrame()
+                // Additional delayed redraws to catch keyguard state changes
+                handler.postDelayed({ drawFrame() }, 200)
+                handler.postDelayed({ drawFrame() }, 400)
+            } else {
+                drawFrame()
+            }
             // Note: We no longer pause/resume the handler here - it continues in the background
         }
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
             super.onSurfaceDestroyed(holder)
             
-            // Unregister broadcast receivers
+            // Unregister screen state receiver (per-engine)
             try {
                 unregisterReceiver(screenStateReceiver)
-                unregisterReceiver(wallpaperUpdateReceiver)
             } catch (e: Exception) {
                 // Receiver might not be registered
             }
@@ -600,11 +692,23 @@ class MyWallpaperService : WallpaperService() {
             synchronized(engines) {
                 engines.remove(this)
                 
-                // Only cancel alarm if this was the LAST engine
-                // If there are other engines still active, they should keep the timer running
+                // Only cancel alarm and unregister global receiver if this was the LAST engine
                 if (engines.isEmpty()) {
                     pendingIntent?.let { alarmManager.cancel(it) }
                     pendingIntent = null
+                    
+                    // Unregister global receiver
+                    synchronized(MyWallpaperService::class.java) {
+                        if (isGlobalReceiverRegistered && globalReceiver != null) {
+                            try {
+                                applicationContext.unregisterReceiver(globalReceiver)
+                                isGlobalReceiverRegistered = false
+                                Log.d("WallE", "Global receiver unregistered")
+                            } catch (e: Exception) {
+                                Log.e("WallE", "Error unregistering global receiver", e)
+                            }
+                        }
+                    }
                 }
             }
             
