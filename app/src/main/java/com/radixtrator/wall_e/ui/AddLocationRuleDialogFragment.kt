@@ -33,6 +33,21 @@ class AddLocationRuleDialogFragment : DialogFragment() {
     private var addButton: Button? = null
     private var locationNameEditText: EditText? = null
     private val selectedAlbumIds = mutableListOf<Long>()
+    private var editingRule: LocationRule? = null
+
+    companion object {
+        private const val ARG_EDITING_RULE = "editing_rule"
+        
+        fun newInstance(rule: LocationRule? = null): AddLocationRuleDialogFragment {
+            val fragment = AddLocationRuleDialogFragment()
+            if (rule != null) {
+                val args = Bundle()
+                args.putSerializable(ARG_EDITING_RULE, rule)
+                fragment.arguments = args
+            }
+            return fragment
+        }
+    }
 
     interface AddLocationRuleDialogListener {
         fun onLocationRuleAdded(rule: LocationRule)
@@ -58,6 +73,9 @@ class AddLocationRuleDialogFragment : DialogFragment() {
     }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
+        // Get the rule being edited, if any
+        editingRule = arguments?.getSerializable(ARG_EDITING_RULE) as? LocationRule
+        
         val builder = AlertDialog.Builder(requireActivity())
         val inflater = requireActivity().layoutInflater
         val view = inflater.inflate(R.layout.dialog_add_location_rule, null)
@@ -71,6 +89,23 @@ class AddLocationRuleDialogFragment : DialogFragment() {
         val selectLocationButton = view.findViewById<Button>(R.id.select_location_button)
         val radiusSlider = view.findViewById<Slider>(R.id.radius_slider)
         val radiusValueText = view.findViewById<TextView>(R.id.radius_value)
+        
+        // Pre-populate fields if editing
+        editingRule?.let { rule ->
+            locationNameEditText?.setText(rule.locationName)
+            selectedLatitude = rule.latitude
+            selectedLongitude = rule.longitude
+            selectedRadiusMeters = rule.radiusMeters
+            selectedAlbumIds.addAll(rule.albumIds)
+            triggerSwitch.isChecked = rule.triggerOnArrive
+            radiusSlider.value = rule.radiusMeters
+            
+            // Update location display
+            view.findViewById<TextView>(R.id.selected_location_text_view)?.apply {
+                text = "Lat: $selectedLatitude, Lng: $selectedLongitude"
+                visibility = View.VISIBLE
+            }
+        }
 
         // Set up trigger switch with dynamic labels
         triggerSwitch.setOnCheckedChangeListener { _, isChecked ->
@@ -100,24 +135,25 @@ class AddLocationRuleDialogFragment : DialogFragment() {
         }
 
         builder.setView(view)
-            .setPositiveButton("Add") { _, _ ->
+            .setPositiveButton(if (editingRule != null) "Save" else "Add") { _, _ ->
                 val locationName = locationNameEditText?.text.toString()
                 val triggerOnArrive = triggerSwitch.isChecked
 
                 if (locationName.isNotEmpty() && selectedAlbumIds.isNotEmpty() && 
                     (selectedLatitude != 0.0 || selectedLongitude != 0.0)) {
-                    val newRule = LocationRule(
-                        System.currentTimeMillis(), 
-                        locationName, 
-                        selectedLatitude, 
-                        selectedLongitude, 
-                        triggerOnArrive, 
-                        selectedAlbumIds.toList(),
-                        selectedRadiusMeters
+                    val rule = LocationRule(
+                        id = editingRule?.id ?: System.currentTimeMillis(),
+                        locationName = locationName,
+                        latitude = selectedLatitude,
+                        longitude = selectedLongitude,
+                        triggerOnArrive = triggerOnArrive,
+                        albumIds = selectedAlbumIds.toList(),
+                        radiusMeters = selectedRadiusMeters,
+                        isEnabled = editingRule?.isEnabled ?: true
                     )
                     // Use parentFragment to get the SettingsFragment (since this is shown via childFragmentManager)
                     val listener = parentFragment as? AddLocationRuleDialogListener
-                    listener?.onLocationRuleAdded(newRule)
+                    listener?.onLocationRuleAdded(rule)
                 }
             }
             .setNegativeButton("Cancel") { _, _ ->
@@ -154,6 +190,15 @@ class AddLocationRuleDialogFragment : DialogFragment() {
                     val albumNames = albumList.map { it.name }
                     val adapter = ArrayAdapter(requireContext(), android.R.layout.simple_list_item_multiple_choice, albumNames)
                     albumListView.adapter = adapter
+                    
+                    // Pre-check selected albums if editing
+                    editingRule?.let { rule ->
+                        albumList.forEachIndexed { index, album ->
+                            if (rule.albumIds.contains(album.id)) {
+                                albumListView.setItemChecked(index, true)
+                            }
+                        }
+                    }
 
                     albumListView.setOnItemClickListener { _, _, position, _ ->
                         val albumId = albums[position].id

@@ -53,7 +53,6 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
             requestBackgroundLocationPermission()
         } else {
             Toast.makeText(requireContext(), "Location permission is required for location-based rules", Toast.LENGTH_LONG).show()
-            binding.enableLocationRulesSwitch.isChecked = false
         }
     }
 
@@ -68,9 +67,7 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
             AlertDialog.Builder(requireContext())
                 .setTitle("Background Location Required")
                 .setMessage("To change wallpapers based on your location, this app needs background location access. Please select 'Allow all the time' in the permission settings.")
-                .setPositiveButton("OK") { _, _ ->
-                    binding.enableLocationRulesSwitch.isChecked = false
-                }
+                .setPositiveButton("OK", null)
                 .show()
         }
     }
@@ -83,7 +80,6 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
             startLocationService()
         } else {
             Toast.makeText(requireContext(), "Notification permission is needed to run location service", Toast.LENGTH_LONG).show()
-            binding.enableLocationRulesSwitch.isChecked = false
         }
     }
 
@@ -139,15 +135,20 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
         loadSettings()
 
         // Location-based rule setup
-        binding.enableLocationRulesSwitch.setOnCheckedChangeListener { _, isChecked ->
-            if (isChecked) {
-                checkPermissionsAndStartService()
-            } else {
-                stopLocationService()
+        locationRuleAdapter = LocationRuleAdapter(
+            onToggleRule = { rule, isEnabled ->
+                locationRuleViewModel.toggleLocationRule(rule.id, isEnabled)
+                manageLocationService()
+            },
+            onEditRule = { rule ->
+                val editDialog = AddLocationRuleDialogFragment.newInstance(rule)
+                editDialog.show(childFragmentManager, "EditLocationRuleDialog")
+            },
+            onDeleteRule = { rule ->
+                locationRuleViewModel.deleteLocationRule(rule.id)
+                manageLocationService()
             }
-        }
-
-        locationRuleAdapter = LocationRuleAdapter()
+        )
         binding.locationRulesRecyclerView.apply {
             layoutManager = LinearLayoutManager(context)
             adapter = locationRuleAdapter
@@ -156,6 +157,9 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
             AddLocationRuleDialogFragment().show(childFragmentManager, "AddLocationRuleDialog")
         }
         loadLocationRules()
+        
+        // Check if service should be running based on enabled rules
+        manageLocationService()
     }
 
     private fun saveSettings() {
@@ -286,9 +290,7 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
                     .setPositiveButton("Continue") { _, _ ->
                         requestBackgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
                     }
-                    .setNegativeButton("Cancel") { _, _ ->
-                        binding.enableLocationRulesSwitch.isChecked = false
-                    }
+                    .setNegativeButton("Cancel", null)
                     .show()
             } else {
                 checkNotificationPermissionAndStart()
@@ -327,6 +329,17 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
         context?.stopService(intent)
     }
 
+    private fun manageLocationService() {
+        // Check if any rule is enabled
+        val hasEnabledRules = locationRuleViewModel.getAllLocationRules().any { it.isEnabled }
+        
+        if (hasEnabledRules) {
+            checkPermissionsAndStartService()
+        } else {
+            stopLocationService()
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         // Refresh current wallpaper banner when returning to settings
@@ -334,7 +347,14 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
     }
 
     override fun onLocationRuleAdded(rule: LocationRule) {
-        locationRuleViewModel.addLocationRule(rule)
+        // Check if we're updating an existing rule or adding a new one
+        val existingRules = locationRuleViewModel.getAllLocationRules()
+        if (existingRules.any { it.id == rule.id }) {
+            locationRuleViewModel.updateLocationRule(rule)
+        } else {
+            locationRuleViewModel.addLocationRule(rule)
+        }
+        manageLocationService()  // Start service if this is the first enabled rule
     }
 
     override fun onDestroyView() {

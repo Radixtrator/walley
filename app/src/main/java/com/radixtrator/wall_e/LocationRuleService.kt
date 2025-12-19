@@ -87,10 +87,10 @@ class LocationRuleService : Service() {
     }
 
     private fun checkLocationRules(currentLocation: Location) {
-        val locationRules = loadLocationRules()
+        val locationRules = loadLocationRules().filter { it.isEnabled }  // Only check enabled rules
         
         if (locationRules.isEmpty()) {
-            Log.d(TAG, "No location rules to check")
+            Log.d(TAG, "No enabled location rules to check")
             return
         }
 

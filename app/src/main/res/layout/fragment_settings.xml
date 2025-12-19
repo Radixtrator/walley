@@ -172,18 +172,6 @@
         app:layout_constraintStart_toEndOf="@+id/interval_value_edit_text"
         app:layout_constraintTop_toBottomOf="@+id/interval_label" />
 
-    <com.google.android.material.switchmaterial.SwitchMaterial
-        android:id="@+id/enable_location_rules_switch"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="16dp"
-        android:layout_marginTop="24dp"
-        android:layout_marginEnd="16dp"
-        android:text="Enable Location Rules"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@+id/interval_unit_spinner" />
-
     <TextView
         android:id="@+id/location_rules_label"
         android:layout_width="wrap_content"
@@ -191,8 +179,10 @@
         android:layout_marginStart="16dp"
         android:layout_marginTop="24dp"
         android:text="Location Rules"
+        android:textStyle="bold"
+        android:textSize="18sp"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@+id/enable_location_rules_switch" />
+        app:layout_constraintTop_toBottomOf="@+id/interval_unit_spinner" />
 
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/location_rules_recycler_view"

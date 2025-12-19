@@ -35,6 +35,26 @@ class LocationRuleViewModel(application: Application) : AndroidViewModel(applica
         saveLocationRules()
     }
 
+    fun updateLocationRule(updatedRule: LocationRule) {
+        val currentRules = _locationRules.value ?: mutableListOf()
+        val index = currentRules.indexOfFirst { it.id == updatedRule.id }
+        if (index != -1) {
+            currentRules[index] = updatedRule
+            _locationRules.value = currentRules
+            saveLocationRules()
+        }
+    }
+
+    fun toggleLocationRule(ruleId: Long, enabled: Boolean) {
+        val currentRules = _locationRules.value ?: mutableListOf()
+        val index = currentRules.indexOfFirst { it.id == ruleId }
+        if (index != -1) {
+            currentRules[index] = currentRules[index].copy(isEnabled = enabled)
+            _locationRules.value = currentRules
+            saveLocationRules()
+        }
+    }
+
     fun getLocationRuleById(ruleId: Long): LocationRule? {
         return _locationRules.value?.find { it.id == ruleId }
     }
