@@ -60,15 +60,6 @@ class MainActivity : AppCompatActivity(),
             }
         }.attach()
 
-        binding.setWallpaperButton.setOnClickListener {
-            val intent = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)
-            intent.putExtra(
-                WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
-                ComponentName(this, MyWallpaperService::class.java)
-            )
-            startActivity(intent)
-        }
-
         // Handle back press for fragment navigation
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -83,21 +74,6 @@ class MainActivity : AppCompatActivity(),
                 }
             }
         })
-    }
-
-    override fun onResume() {
-        super.onResume()
-        checkWallpaper()
-    }
-
-    private fun checkWallpaper() {
-        val wallpaperManager = WallpaperManager.getInstance(this)
-        val wallpaperInfo = wallpaperManager.wallpaperInfo
-        if (wallpaperInfo != null && wallpaperInfo.packageName == packageName) {
-            binding.setWallpaperBanner.visibility = View.GONE
-        } else {
-            binding.setWallpaperBanner.visibility = View.VISIBLE
-        }
     }
 
     override fun onAlbumAdded(albumName: String) {

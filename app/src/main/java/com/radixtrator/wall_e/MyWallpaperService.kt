@@ -79,7 +79,9 @@ class MyWallpaperService : WallpaperService() {
         
         // Double tap detection
         private var lastTapTime = 0L
-        private val doubleTapTimeout = 300L // 300ms window for double tap
+        private var tapCount = 0
+        private val doubleTapTimeout = 400L // 400ms window for double tap
+        private val tapHandler = android.os.Handler(android.os.Looper.getMainLooper())
         
         // Screen state receiver for blur detection (per-engine)
         private val screenStateReceiver = object : BroadcastReceiver() {
@@ -440,10 +442,9 @@ class MyWallpaperService : WallpaperService() {
                 val offsetX = (canvasWidth - scaledWidth) / 2
                 bounds = Rect(offsetX, 0, offsetX + scaledWidth, canvasHeight)
             } else {
-                // Image is taller than canvas - fit width and center vertically
+                // Image is taller than canvas - fit width and anchor at top (center horizontally)
                 val scaledHeight = (canvasWidth / imageRatio).toInt()
-                val offsetY = (canvasHeight - scaledHeight) / 2
-                bounds = Rect(0, offsetY, canvasWidth, offsetY + scaledHeight)
+                bounds = Rect(0, 0, canvasWidth, scaledHeight)
             }
             
             return bounds
@@ -619,14 +620,32 @@ class MyWallpaperService : WallpaperService() {
                 return
             }
             
-            if (event.action == MotionEvent.ACTION_DOWN) {
-                val currentTime = System.currentTimeMillis()
-                if (currentTime - lastTapTime < doubleTapTimeout) {
-                    // Double tap detected - skip to next wallpaper
-                    skipToNextWallpaper()
-                    lastTapTime = 0L // Reset to prevent triple tap
-                } else {
-                    lastTapTime = currentTime
+            when (event.action) {
+                MotionEvent.ACTION_UP -> {
+                    // Only count taps on finger lift (complete tap gesture)
+                    val currentTime = System.currentTimeMillis()
+                    val timeSinceLastTap = currentTime - lastTapTime
+                    
+                    if (timeSinceLastTap < doubleTapTimeout && timeSinceLastTap > 0) {
+                        // Second tap detected within timeout
+                        tapCount++
+                        if (tapCount >= 2) {
+                            // Double tap confirmed - skip to next wallpaper
+                            skipToNextWallpaper()
+                            tapCount = 0
+                            lastTapTime = 0L
+                        }
+                    } else {
+                        // First tap or timeout exceeded
+                        tapCount = 1
+                        lastTapTime = currentTime
+                        
+                        // Reset tap count after timeout
+                        tapHandler.removeCallbacksAndMessages(null)
+                        tapHandler.postDelayed({
+                            tapCount = 0
+                        }, doubleTapTimeout)
+                    }
                 }
             }
             super.onTouchEvent(event)

@@ -1,6 +1,8 @@
 package com.radixtrator.wall_e.ui
 
 import android.Manifest
+import android.app.WallpaperManager
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -22,6 +24,7 @@ import androidx.fragment.app.activityViewModels
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.bumptech.glide.Glide
 import com.radixtrator.wall_e.LocationRuleService
+import com.radixtrator.wall_e.MyWallpaperService
 import com.radixtrator.wall_e.R
 import com.radixtrator.wall_e.data.LocationRule
 import com.radixtrator.wall_e.databinding.FragmentSettingsBinding
@@ -93,6 +96,17 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+
+        // Set up wallpaper warning banner
+        binding.setWallpaperButton.setOnClickListener {
+            val intent = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)
+            intent.putExtra(
+                WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
+                ComponentName(requireContext(), MyWallpaperService::class.java)
+            )
+            startActivity(intent)
+        }
+        checkWallpaper()
 
         // Current wallpaper banner setup
         setupCurrentWallpaperBanner()
@@ -344,6 +358,18 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
         super.onResume()
         // Refresh current wallpaper banner when returning to settings
         setupCurrentWallpaperBanner()
+        // Check if wallpaper is set
+        checkWallpaper()
+    }
+
+    private fun checkWallpaper() {
+        val wallpaperManager = WallpaperManager.getInstance(requireContext())
+        val wallpaperInfo = wallpaperManager.wallpaperInfo
+        if (wallpaperInfo != null && wallpaperInfo.packageName == requireContext().packageName) {
+            binding.setWallpaperBanner.visibility = View.GONE
+        } else {
+            binding.setWallpaperBanner.visibility = View.VISIBLE
+        }
     }
 
     override fun onLocationRuleAdded(rule: LocationRule) {

@@ -88,6 +88,28 @@ class AlbumViewModel(application: Application) : ViewModel() {
         saveAlbums()
     }
 
+    fun setAlbumFolderUri(albumId: Long, folderUri: String) {
+        val currentAlbums = _albums.value ?: mutableListOf()
+        val albumIndex = currentAlbums.indexOfFirst { it.id == albumId }
+        if (albumIndex != -1) {
+            val album = currentAlbums[albumIndex]
+            currentAlbums[albumIndex] = album.copy(folderUri = folderUri)
+            _albums.value = currentAlbums
+            saveAlbums()
+        }
+    }
+
+    fun refreshAlbumImages(albumId: Long, newImageUris: List<String>) {
+        val currentAlbums = _albums.value ?: mutableListOf()
+        val albumIndex = currentAlbums.indexOfFirst { it.id == albumId }
+        if (albumIndex != -1) {
+            val album = currentAlbums[albumIndex]
+            currentAlbums[albumIndex] = album.copy(imageUris = newImageUris)
+            _albums.value = currentAlbums
+            saveAlbums()
+        }
+    }
+
     private fun saveAlbums() {
         val albumsJson = gson.toJson(_albums.value)
         sharedPreferences.edit().putString("albums", albumsJson).apply()

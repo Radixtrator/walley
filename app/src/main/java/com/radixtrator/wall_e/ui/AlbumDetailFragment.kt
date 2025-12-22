@@ -102,6 +102,8 @@ class AlbumDetailFragment : Fragment() {
                     folderUri,
                     Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
+                // Save folder URI for future refreshes
+                albumViewModel.setAlbumFolderUri(albumId, folderUri.toString())
                 loadImagesFromFolder(folderUri)
             } catch (e: SecurityException) {
                 e.printStackTrace()
@@ -180,6 +182,10 @@ class AlbumDetailFragment : Fragment() {
         
         binding.albumNameTitle.setOnClickListener {
             showRenameDialog()
+        }
+        
+        binding.refreshAlbumButton.setOnClickListener {
+            refreshAlbum()
         }
     }
 
@@ -262,6 +268,53 @@ class AlbumDetailFragment : Fragment() {
         } catch (e: Exception) {
             e.printStackTrace()
             Toast.makeText(context, "Error loading images from folder", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun refreshAlbum() {
+        val album = albumViewModel.getAlbumById(albumId)
+        val folderUriString = album?.folderUri
+        
+        if (folderUriString == null) {
+            Toast.makeText(context, "This album doesn't have a linked folder. Add images using 'Entire Folder' to enable refresh.", Toast.LENGTH_LONG).show()
+            return
+        }
+        
+        val folderUri = Uri.parse(folderUriString)
+        val imageUris = mutableListOf<String>()
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
+            folderUri,
+            DocumentsContract.getTreeDocumentId(folderUri)
+        )
+
+        try {
+            requireContext().contentResolver.query(
+                childrenUri,
+                arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_MIME_TYPE),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                val documentIdColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val mimeTypeColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+
+                while (cursor.moveToNext()) {
+                    val documentId = cursor.getString(documentIdColumn)
+                    val mimeType = cursor.getString(mimeTypeColumn)
+
+                    if (mimeType?.startsWith("image/") == true) {
+                        val documentUri = DocumentsContract.buildDocumentUriUsingTree(folderUri, documentId)
+                        imageUris.add(documentUri.toString())
+                    }
+                }
+            }
+
+            // Replace all images with freshly scanned ones
+            albumViewModel.refreshAlbumImages(albumId, imageUris)
+            Toast.makeText(context, "Refreshed: Found ${imageUris.size} images", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            e.printStackTrace()
+            Toast.makeText(context, "Error refreshing album. Make sure the folder still exists.", Toast.LENGTH_LONG).show()
         }
     }
 
