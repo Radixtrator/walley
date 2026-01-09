@@ -44,8 +44,9 @@
                 android:resource="@xml/wallpaper" />
         </service>
 
-        <service android:name=".LocationRuleService"
-            android:foregroundServiceType="location"
+        <receiver
+            android:name=".GeofenceBroadcastReceiver"
+            android:enabled="true"
             android:exported="false" />
 
         <receiver

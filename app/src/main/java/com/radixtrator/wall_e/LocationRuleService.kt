@@ -47,6 +47,7 @@ class LocationRuleService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        Log.d(TAG, "onStartCommand called")
         createNotificationChannel()
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Location Rules Active")
@@ -58,6 +59,7 @@ class LocationRuleService : Service() {
         startForeground(NOTIFICATION_ID, notification)
         startLocationUpdates()
 
+        // Return START_STICKY so the service is restarted if killed
         return START_STICKY
     }
 
@@ -69,21 +71,27 @@ class LocationRuleService : Service() {
             return
         }
 
+        // Use a more passive approach to save battery but still be responsive
         val locationRequest = LocationRequest.Builder(
             Priority.PRIORITY_BALANCED_POWER_ACCURACY,
             UPDATE_INTERVAL_MS
         ).apply {
             setMinUpdateIntervalMillis(FASTEST_UPDATE_INTERVAL_MS)
-            setMaxUpdateDelayMillis(UPDATE_INTERVAL_MS)
+            setMaxUpdateDelayMillis(UPDATE_INTERVAL_MS * 2)  // Allow batching
+            setWaitForAccurateLocation(false)  // Don't wait for high accuracy
         }.build()
 
-        fusedLocationClient.requestLocationUpdates(
-            locationRequest,
-            locationCallback,
-            Looper.getMainLooper()
-        )
-
-        Log.d(TAG, "Location updates started")
+        try {
+            fusedLocationClient.requestLocationUpdates(
+                locationRequest,
+                locationCallback,
+                Looper.getMainLooper()
+            )
+            Log.d(TAG, "Location updates started successfully")
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to start location updates", e)
+            stopSelf()
+        }
     }
 
     private fun checkLocationRules(currentLocation: Location) {
@@ -191,7 +199,13 @@ class LocationRuleService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         fusedLocationClient.removeLocationUpdates(locationCallback)
-        Log.d(TAG, "Location updates stopped")
+        Log.d(TAG, "Service destroyed, location updates stopped")
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        Log.d(TAG, "Task removed, but service should continue running")
+        // Service will be restarted due to START_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? {
@@ -203,7 +217,7 @@ class LocationRuleService : Service() {
         private const val CHANNEL_ID = "LocationRuleServiceChannel"
         private const val NOTIFICATION_ID = 1
         private const val RULE_TRIGGER_NOTIFICATION_ID = 2
-        private const val UPDATE_INTERVAL_MS = 30000L // 30 seconds
-        private const val FASTEST_UPDATE_INTERVAL_MS = 10000L // 10 seconds
+        private const val UPDATE_INTERVAL_MS = 60000L // 60 seconds (1 minute) - more battery friendly
+        private const val FASTEST_UPDATE_INTERVAL_MS = 30000L // 30 seconds minimum
     }
 }

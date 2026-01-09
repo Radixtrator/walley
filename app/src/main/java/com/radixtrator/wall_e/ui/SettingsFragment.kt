@@ -23,6 +23,7 @@ import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.bumptech.glide.Glide
+import com.radixtrator.wall_e.GeofenceManager
 import com.radixtrator.wall_e.LocationRuleService
 import com.radixtrator.wall_e.MyWallpaperService
 import com.radixtrator.wall_e.R
@@ -316,7 +317,8 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
     }
 
     private fun checkNotificationPermissionAndStart() {
-        // Android 13 (API 33) and above require notification permission for foreground services
+        // Android 13 (API 33) and above require notification permission
+        // But for geofencing, we don't actually need it since we're not using a foreground service
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val hasNotificationPermission = ContextCompat.checkSelfPermission(
                 requireContext(),
@@ -326,26 +328,40 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
             if (!hasNotificationPermission) {
                 requestNotificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             } else {
-                startLocationService()
+                setupGeofences()
             }
         } else {
-            startLocationService()
+            setupGeofences()
         }
     }
 
+    private fun setupGeofences() {
+        val geofenceManager = GeofenceManager(requireContext())
+        val rules = locationRuleViewModel.getAllLocationRules()
+        geofenceManager.setupGeofences(rules)
+        Toast.makeText(context, "Location rules activated", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun removeGeofences() {
+        val geofenceManager = GeofenceManager(requireContext())
+        geofenceManager.removeAllGeofences()
+    }
+
     private fun startLocationService() {
-        val intent = Intent(context, LocationRuleService::class.java)
-        context?.startService(intent)
+        // Deprecated - now using geofencing
+        setupGeofences()
     }
 
     private fun stopLocationService() {
-        val intent = Intent(context, LocationRuleService::class.java)
-        context?.stopService(intent)
+        // Deprecated - now using geofencing
+        removeGeofences()
     }
 
     private fun manageLocationService() {
         // Check if any rule is enabled
         val hasEnabledRules = locationRuleViewModel.getAllLocationRules().any { it.isEnabled }
+        
+        android.util.Log.d("SettingsFragment", "manageLocationService: hasEnabledRules=$hasEnabledRules")
         
         if (hasEnabledRules) {
             checkPermissionsAndStartService()
