@@ -180,8 +180,13 @@ class MyWallpaperService : WallpaperService() {
                         shuffledQueue.clear()
                     }
                     
-                    currentDrawable = loadDrawableFromUri(getNextImage())
-                    drawFrame()
+                    val newDrawable = loadDrawableFromUri(getNextImage())
+                    if (newDrawable != null) {
+                        currentDrawable = newDrawable
+                        drawFrame()
+                    } else {
+                        Log.e("WallE", "Failed to load initial drawable, keeping current")
+                    }
                     scheduleNextUpdate()
                 }
             }
@@ -191,14 +196,29 @@ class MyWallpaperService : WallpaperService() {
         fun executeScheduledUpdate() {
             Log.d("WallE", "executeScheduledUpdate called - images count: ${slideshowImages.size}")
             if (slideshowImages.isNotEmpty()) {
-                // Load the new wallpaper and start transition animation
-                val nextImageUri = getNextImage()
-                sharedCurrentImageUri = nextImageUri // Update shared state
-                val newDrawable = loadDrawableFromUri(nextImageUri)
-                if (newDrawable != null) {
+                // Try to load the next wallpaper, with retry logic
+                var attempts = 0
+                val maxAttempts = 3 // Try up to 3 images before giving up
+                var newDrawable: Drawable? = null
+                var nextImageUri: String? = null
+                
+                while (attempts < maxAttempts && newDrawable == null) {
+                    nextImageUri = getNextImage()
+                    Log.d("WallE", "Attempting to load image (attempt ${attempts + 1}/$maxAttempts): $nextImageUri")
+                    newDrawable = loadDrawableFromUri(nextImageUri)
+                    
+                    if (newDrawable == null) {
+                        Log.e("WallE", "Failed to load drawable for: $nextImageUri, trying next image...")
+                        attempts++
+                    }
+                }
+                
+                if (newDrawable != null && nextImageUri != null) {
+                    sharedCurrentImageUri = nextImageUri // Update shared state
                     startTransition(newDrawable, nextImageUri)
+                    Log.d("WallE", "Successfully loaded and transitioned to: $nextImageUri")
                 } else {
-                    Log.e("WallE", "Failed to load drawable for: $nextImageUri")
+                    Log.e("WallE", "Failed to load any drawable after $maxAttempts attempts, keeping current wallpaper")
                 }
                 
                 // Restart the timer after wallpaper change animation is complete
@@ -242,7 +262,15 @@ class MyWallpaperService : WallpaperService() {
         }
         
         private fun startTransition(newDrawable: Drawable, imageUri: String) {
-            // Just change the wallpaper immediately, no animation
+            // Safety check - should never happen but just in case
+            if (newDrawable == null) {
+                Log.e("WallE", "startTransition called with null drawable!")
+                return
+            }
+            
+            Log.d("WallE", "Starting transition to: $imageUri")
+            
+            // Set the new wallpaper
             currentDrawable = newDrawable
             
             // Save current wallpaper URI to SharedPreferences
@@ -252,13 +280,19 @@ class MyWallpaperService : WallpaperService() {
             cachedBlurredBitmap?.recycle()
             cachedBlurredBitmap = null
             
-            // Draw the new wallpaper
-            if (isVisible) {
-                drawFrame()
-            }
-            
-            // Sync with all other engines (for multi-screen support)
-            syncTransitionToOtherEngines()
+            // Add a small delay before drawing to ensure surface is ready
+            // This prevents black screens that occurred when animation was removed
+            handler.postDelayed({
+                // Draw the new wallpaper
+                if (isVisible) {
+                    drawFrame()
+                } else {
+                    Log.d("WallE", "Wallpaper not visible, skipping draw")
+                }
+                
+                // Sync with all other engines (for multi-screen support)
+                syncTransitionToOtherEngines()
+            }, 50) // 50ms delay gives surface time to stabilize
         }
         
         private fun syncTransitionToOtherEngines() {
@@ -277,10 +311,16 @@ class MyWallpaperService : WallpaperService() {
         
         private fun syncFromSharedState() {
             if (sharedCurrentImageUri != null) {
-                currentDrawable = loadDrawableFromUri(sharedCurrentImageUri!!)
+                val newDrawable = loadDrawableFromUri(sharedCurrentImageUri!!)
                 
-                if (isVisible) {
-                    drawFrame()
+                if (newDrawable != null) {
+                    currentDrawable = newDrawable
+                    
+                    if (isVisible) {
+                        drawFrame()
+                    }
+                } else {
+                    Log.e("WallE", "Failed to sync drawable from shared state: $sharedCurrentImageUri")
                 }
             }
         }
@@ -356,8 +396,20 @@ class MyWallpaperService : WallpaperService() {
             // Check if there's already a shared state (another screen is active)
             if (sharedCurrentImageUri != null && slideshowImages.isNotEmpty()) {
                 // Sync with existing wallpaper on other screen
-                currentDrawable = loadDrawableFromUri(sharedCurrentImageUri!!)
-                drawFrame()
+                val newDrawable = loadDrawableFromUri(sharedCurrentImageUri!!)
+                if (newDrawable != null) {
+                    currentDrawable = newDrawable
+                    drawFrame()
+                } else {
+                    Log.e("WallE", "Failed to load shared wallpaper on surface created, using first image")
+                    val firstImageUri = getNextImage()
+                    val firstDrawable = loadDrawableFromUri(firstImageUri)
+                    if (firstDrawable != null) {
+                        currentDrawable = firstDrawable
+                        sharedCurrentImageUri = firstImageUri
+                        drawFrame()
+                    }
+                }
                 // Start timer if this is the first engine OR if no timer is currently running
                 scheduleNextUpdate()
             } else if (slideshowImages.isNotEmpty()) {
@@ -371,12 +423,19 @@ class MyWallpaperService : WallpaperService() {
                 }
                 val nextImageUri = getNextImage()
                 sharedCurrentImageUri = nextImageUri
-                currentDrawable = loadDrawableFromUri(nextImageUri)
+                val newDrawable = loadDrawableFromUri(nextImageUri)
                 
-                // Save initial wallpaper URI
-                settingsPrefs.edit().putString("current_wallpaper_uri", nextImageUri).apply()
+                if (newDrawable != null) {
+                    currentDrawable = newDrawable
+                    
+                    // Save initial wallpaper URI
+                    settingsPrefs.edit().putString("current_wallpaper_uri", nextImageUri).apply()
+                    
+                    drawFrame()
+                } else {
+                    Log.e("WallE", "Failed to load first image: $nextImageUri")
+                }
                 
-                drawFrame()
                 // Start the slideshow (only first engine)
                 scheduleNextUpdate()
             }
@@ -421,14 +480,88 @@ class MyWallpaperService : WallpaperService() {
         private fun loadDrawableFromUri(uriString: String): Drawable? {
             return try {
                 val uri = Uri.parse(uriString)
-                val inputStream = contentResolver.openInputStream(uri)
-                val bitmap = BitmapFactory.decodeStream(inputStream)
+                
+                // Get target dimensions (screen size)
+                var targetWidth: Int
+                var targetHeight: Int
+                
+                try {
+                    val holder = surfaceHolder
+                    val surfaceFrame = holder.surfaceFrame
+                    targetWidth = surfaceFrame.width()
+                    targetHeight = surfaceFrame.height()
+                } catch (e: Exception) {
+                    // Fallback to display metrics if surfaceHolder not ready
+                    val displayMetrics = resources.displayMetrics
+                    targetWidth = displayMetrics.widthPixels
+                    targetHeight = displayMetrics.heightPixels
+                }
+                
+                // First, decode just the image bounds (not the full image)
+                val options = BitmapFactory.Options().apply {
+                    inJustDecodeBounds = true
+                }
+                var inputStream = contentResolver.openInputStream(uri)
+                BitmapFactory.decodeStream(inputStream, null, options)
                 inputStream?.close()
+                
+                // Calculate inSampleSize to load a smaller version
+                options.inSampleSize = calculateInSampleSize(
+                    options.outWidth,
+                    options.outHeight,
+                    targetWidth,
+                    targetHeight
+                )
+                
+                // Now decode the actual bitmap at reduced size
+                options.inJustDecodeBounds = false
+                inputStream = contentResolver.openInputStream(uri)
+                val bitmap = BitmapFactory.decodeStream(inputStream, null, options)
+                inputStream?.close()
+                
+                if (bitmap == null) {
+                    Log.e("WallE", "Failed to decode bitmap from: $uriString")
+                    return null
+                }
+                
                 BitmapDrawable(resources, bitmap)
             } catch (e: IOException) {
-                e.printStackTrace()
+                Log.e("WallE", "IOException loading image: $uriString", e)
+                null
+            } catch (e: OutOfMemoryError) {
+                Log.e("WallE", "OutOfMemoryError loading image: $uriString", e)
+                // Try to free memory
+                cachedBlurredBitmap?.recycle()
+                cachedBlurredBitmap = null
+                System.gc()
+                null
+            } catch (e: Exception) {
+                Log.e("WallE", "Unexpected error loading image: $uriString", e)
                 null
             }
+        }
+        
+        private fun calculateInSampleSize(
+            imageWidth: Int,
+            imageHeight: Int,
+            targetWidth: Int,
+            targetHeight: Int
+        ): Int {
+            // Calculate the largest inSampleSize that keeps dimensions larger than target
+            var inSampleSize = 1
+            
+            if (imageHeight > targetHeight || imageWidth > targetWidth) {
+                val halfHeight = imageHeight / 2
+                val halfWidth = imageWidth / 2
+                
+                // Calculate the largest power of 2 that keeps dimensions >= target
+                while ((halfHeight / inSampleSize) >= targetHeight &&
+                       (halfWidth / inSampleSize) >= targetWidth) {
+                    inSampleSize *= 2
+                }
+            }
+            
+            return inSampleSize
         }
 
         private fun calculateCenterCropBounds(drawable: Drawable, canvasWidth: Int, canvasHeight: Int): Rect {
@@ -459,6 +592,12 @@ class MyWallpaperService : WallpaperService() {
         }
 
         private fun drawFrame() {
+            // Safety check - don't draw if no drawable
+            if (currentDrawable == null) {
+                Log.w("WallE", "drawFrame called but currentDrawable is null, skipping")
+                return
+            }
+            
             val holder = surfaceHolder
             var canvas: Canvas? = null
             try {
@@ -548,65 +687,89 @@ class MyWallpaperService : WallpaperService() {
         }
 
         private fun applyBlur(bitmap: Bitmap, radius: Float): Bitmap {
-            // For blur strength > 25, we downscale the image first, blur it, then upscale
-            // This creates a much stronger blur effect
-            val scaleFactor = if (radius > 25f) {
-                // Scale down more for stronger blur (radius 100 = scale to 25%)
-                0.25f + (0.75f * (100f - radius) / 75f)
-            } else {
-                1f
-            }
-            
-            val actualRadius = radius.coerceIn(0f, 25f)
-            
-            // Downscale if needed
-            val scaledBitmap = if (scaleFactor < 1f) {
-                val scaledWidth = (bitmap.width * scaleFactor).toInt().coerceAtLeast(1)
-                val scaledHeight = (bitmap.height * scaleFactor).toInt().coerceAtLeast(1)
-                Bitmap.createScaledBitmap(bitmap, scaledWidth, scaledHeight, true)
-            } else {
+            // Note: RenderScript is deprecated but still functional
+            // RenderEffect requires View/RenderNode context which we don't have in WallpaperService
+            // For now, continue using RenderScript with @Suppress annotation
+            return applyBlurWithRenderScript(bitmap, radius)
+        }
+
+        @Suppress("DEPRECATION")
+        private fun applyBlurWithRenderScript(bitmap: Bitmap, radius: Float): Bitmap {
+            return try {
+                // For blur strength > 25, we downscale the image first, blur it, then upscale
+                // This creates a much stronger blur effect
+                val scaleFactor = if (radius > 25f) {
+                    // Scale down more for stronger blur (radius 100 = scale to 25%)
+                    0.25f + (0.75f * (100f - radius) / 75f)
+                } else {
+                    1f
+                }
+                
+                val actualRadius = radius.coerceIn(0f, 25f)
+                
+                // Downscale if needed
+                val scaledBitmap = if (scaleFactor < 1f) {
+                    val scaledWidth = (bitmap.width * scaleFactor).toInt().coerceAtLeast(1)
+                    val scaledHeight = (bitmap.height * scaleFactor).toInt().coerceAtLeast(1)
+                    Bitmap.createScaledBitmap(bitmap, scaledWidth, scaledHeight, true)
+                } else {
+                    bitmap
+                }
+                
+                val width = scaledBitmap.width
+                val height = scaledBitmap.height
+                
+                // Create output bitmap at scaled size
+                val scaledOutput = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                
+                // Create RenderScript instance
+                val rs = RenderScript.create(this@MyWallpaperService)
+                
+                // Create allocation for input and output
+                val input = Allocation.createFromBitmap(rs, scaledBitmap)
+                val output = Allocation.createFromBitmap(rs, scaledOutput)
+                
+                // Create blur script
+                val script = ScriptIntrinsicBlur.create(rs, Element.U8_4(rs))
+                script.setRadius(actualRadius)
+                script.setInput(input)
+                script.forEach(output)
+                
+                // Copy output to bitmap
+                output.copyTo(scaledOutput)
+                
+                // Clean up RenderScript
+                input.destroy()
+                output.destroy()
+                script.destroy()
+                rs.destroy()
+                
+                // Apply darkening overlay (30% darker)
+                val canvas = android.graphics.Canvas(scaledOutput)
+                val darkenPaint = android.graphics.Paint()
+                darkenPaint.color = android.graphics.Color.argb(77, 0, 0, 0) // 30% black overlay
+                canvas.drawRect(0f, 0f, scaledOutput.width.toFloat(), scaledOutput.height.toFloat(), darkenPaint)
+                
+                // If we downscaled, upscale back to original size
+                val finalBitmap = if (scaleFactor < 1f) {
+                    val upscaled = Bitmap.createScaledBitmap(scaledOutput, bitmap.width, bitmap.height, true)
+                    if (scaledBitmap != bitmap) scaledBitmap.recycle()
+                    scaledOutput.recycle()
+                    upscaled
+                } else {
+                    scaledOutput
+                }
+                
+                finalBitmap
+            } catch (e: Exception) {
+                Log.e("WallE", "Error applying blur with RenderScript", e)
+                // Return original bitmap with just darkening if blur fails
+                val canvas = android.graphics.Canvas(bitmap)
+                val darkenPaint = android.graphics.Paint()
+                darkenPaint.color = android.graphics.Color.argb(77, 0, 0, 0)
+                canvas.drawRect(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat(), darkenPaint)
                 bitmap
             }
-            
-            val width = scaledBitmap.width
-            val height = scaledBitmap.height
-            
-            // Create output bitmap at scaled size
-            val scaledOutput = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            
-            // Create RenderScript instance
-            val rs = RenderScript.create(this@MyWallpaperService)
-            
-            // Create allocation for input and output
-            val input = Allocation.createFromBitmap(rs, scaledBitmap)
-            val output = Allocation.createFromBitmap(rs, scaledOutput)
-            
-            // Create blur script
-            val script = ScriptIntrinsicBlur.create(rs, Element.U8_4(rs))
-            script.setRadius(actualRadius)
-            script.setInput(input)
-            script.forEach(output)
-            
-            // Copy output to bitmap
-            output.copyTo(scaledOutput)
-            
-            // Clean up RenderScript
-            input.destroy()
-            output.destroy()
-            script.destroy()
-            rs.destroy()
-            
-            // If we downscaled, upscale back to original size
-            val finalBitmap = if (scaleFactor < 1f) {
-                val upscaled = Bitmap.createScaledBitmap(scaledOutput, bitmap.width, bitmap.height, true)
-                if (scaledBitmap != bitmap) scaledBitmap.recycle()
-                scaledOutput.recycle()
-                upscaled
-            } else {
-                scaledOutput
-            }
-            
-            return finalBitmap
         }
 
         private fun loadAlbums(): List<Album> {

@@ -36,6 +36,9 @@ class MainActivity : AppCompatActivity(),
 
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        
+        // Schedule periodic album cleanup (every 12 hours)
+        AlbumCleanupScheduler.schedulePeriodicCleanup(this)
 
         // Handle window insets for status bar and navigation bar
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, windowInsets ->
