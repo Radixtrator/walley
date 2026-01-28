@@ -77,6 +77,8 @@ class MyWallpaperService : WallpaperService() {
         private lateinit var alarmManager: AlarmManager
         private var pendingIntent: PendingIntent? = null
         private var isKeyguardGoingAway = false // Track when unlocking
+        private var drawRetryCount = 0 // Track canvas lock retry attempts
+        private val maxDrawRetries = 5 // Maximum retry attempts for canvas lock
         
         // Double tap detection using GestureDetector (lazy to ensure context is available)
         private val gestureDetector by lazy {
@@ -98,7 +100,19 @@ class MyWallpaperService : WallpaperService() {
                     Intent.ACTION_SCREEN_OFF -> {
                         // Screen turning off - reset unlock flag
                         isKeyguardGoingAway = false
-                        Log.d("WallE", "Screen state changed: ${intent.action}")
+                        Log.d("WallE", "Screen state changed: ${intent.action}, currentDrawable=${currentDrawable != null}")
+                        
+                        // If drawable is null, try to recover it
+                        if (currentDrawable == null) {
+                            Log.w("WallE", "Drawable is null on SCREEN_OFF, attempting to reload...")
+                            val currentUri = settingsPrefs.getString("current_wallpaper_uri", null)
+                            if (currentUri != null) {
+                                currentDrawable = loadDrawableFromUri(currentUri)
+                            } else if (sharedCurrentImageUri != null) {
+                                syncFromSharedState()
+                            }
+                        }
+                        
                         // Clear cached blur to force regeneration with new state
                         cachedBlurredBitmap?.recycle()
                         cachedBlurredBitmap = null
@@ -110,7 +124,19 @@ class MyWallpaperService : WallpaperService() {
                     }
                     Intent.ACTION_SCREEN_ON -> {
                         // Screen on - don't reset flag yet, wait for unlock confirmation
-                        Log.d("WallE", "Screen state changed: ${intent.action}")
+                        Log.d("WallE", "Screen state changed: ${intent.action}, currentDrawable=${currentDrawable != null}")
+                        
+                        // If drawable is null, try to recover it
+                        if (currentDrawable == null) {
+                            Log.w("WallE", "Drawable is null on SCREEN_ON, attempting to reload...")
+                            val currentUri = settingsPrefs.getString("current_wallpaper_uri", null)
+                            if (currentUri != null) {
+                                currentDrawable = loadDrawableFromUri(currentUri)
+                            } else if (sharedCurrentImageUri != null) {
+                                syncFromSharedState()
+                            }
+                        }
+                        
                         cachedBlurredBitmap?.recycle()
                         cachedBlurredBitmap = null
                         drawFrame()
@@ -120,7 +146,7 @@ class MyWallpaperService : WallpaperService() {
                     }
                     Intent.ACTION_USER_PRESENT -> {
                         // User unlocked - keep isKeyguardGoingAway true
-                        Log.d("WallE", "Screen state changed: ${intent.action} (user unlocked)")
+                        Log.d("WallE", "Screen state changed: ${intent.action} (user unlocked), currentDrawable=${currentDrawable != null}")
                         cachedBlurredBitmap?.recycle()
                         cachedBlurredBitmap = null
                         drawFrame()
@@ -217,8 +243,15 @@ class MyWallpaperService : WallpaperService() {
                     sharedCurrentImageUri = nextImageUri // Update shared state
                     startTransition(newDrawable, nextImageUri)
                     Log.d("WallE", "Successfully loaded and transitioned to: $nextImageUri")
+                    AppLogger.i("Auto-switched to: $nextImageUri")
+                    
+                    // Save the last switch timestamp
+                    settingsPrefs.edit()
+                        .putLong("last_switch_time", System.currentTimeMillis())
+                        .apply()
                 } else {
                     Log.e("WallE", "Failed to load any drawable after $maxAttempts attempts, keeping current wallpaper")
+                    AppLogger.w("Failed to load new wallpaper after $maxAttempts attempts")
                 }
                 
                 // Restart the timer after wallpaper change animation is complete
@@ -249,15 +282,32 @@ class MyWallpaperService : WallpaperService() {
                 // Schedule alarm using elapsed realtime (continues counting during sleep)
                 val triggerTime = SystemClock.elapsedRealtime() + slideshowInterval
                 
-                // Use setExactAndAllowWhileIdle for battery-efficient exact timing
-                // This allows the alarm to fire even in Doze mode
-                alarmManager.setExactAndAllowWhileIdle(
-                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                    triggerTime,
-                    pendingIntent!!
-                )
+                // Check if we can use exact alarms (Android 12+ requires permission)
+                val canScheduleExact = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    alarmManager.canScheduleExactAlarms()
+                } else {
+                    true
+                }
                 
-                Log.d("WallE", "Scheduled next update in ${slideshowInterval}ms (${slideshowInterval/1000}s) using AlarmManager")
+                if (canScheduleExact) {
+                    // Use setExactAndAllowWhileIdle for battery-efficient exact timing
+                    alarmManager.setExactAndAllowWhileIdle(
+                        AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                        triggerTime,
+                        pendingIntent!!
+                    )
+                    Log.d("WallE", "Scheduled EXACT alarm in ${slideshowInterval}ms (${slideshowInterval/1000}s)")
+                    AppLogger.i("Scheduled exact alarm in ${slideshowInterval/1000}s")
+                } else {
+                    // Fall back to inexact alarm if permission not granted
+                    alarmManager.setAndAllowWhileIdle(
+                        AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                        triggerTime,
+                        pendingIntent!!
+                    )
+                    Log.w("WallE", "Exact alarm permission not granted, using inexact alarm in ${slideshowInterval}ms")
+                    AppLogger.w("Using inexact alarm (permission not granted) - may be delayed")
+                }
             }
         }
         
@@ -283,16 +333,22 @@ class MyWallpaperService : WallpaperService() {
             // Add a small delay before drawing to ensure surface is ready
             // This prevents black screens that occurred when animation was removed
             handler.postDelayed({
-                // Draw the new wallpaper
-                if (isVisible) {
-                    drawFrame()
-                } else {
-                    Log.d("WallE", "Wallpaper not visible, skipping draw")
-                }
+                // Always draw during transition, regardless of visibility
+                // The visibility check was causing black screens when switching
+                // while the wallpaper wasn't actively visible
+                Log.d("WallE", "Drawing new wallpaper (isVisible=$isVisible)")
+                AppLogger.i("Drawing transition - isVisible=$isVisible")
+                drawFrame()
+                
+                // Multiple additional draws to ensure the wallpaper renders
+                handler.postDelayed({ drawFrame() }, 100)
+                handler.postDelayed({ drawFrame() }, 300)
+                handler.postDelayed({ drawFrame() }, 600)
+                handler.postDelayed({ drawFrame() }, 1000)
                 
                 // Sync with all other engines (for multi-screen support)
                 syncTransitionToOtherEngines()
-            }, 50) // 50ms delay gives surface time to stabilize
+            }, 100) // Increased to 100ms for more stability
         }
         
         private fun syncTransitionToOtherEngines() {
@@ -343,6 +399,10 @@ class MyWallpaperService : WallpaperService() {
 
         override fun onSurfaceCreated(holder: SurfaceHolder) {
             super.onSurfaceCreated(holder)
+            
+            // Initialize app logger
+            AppLogger.init(this@MyWallpaperService)
+            AppLogger.i("WallpaperEngine surface created")
             
             // Register this engine for multi-screen sync
             synchronized(engines) {
@@ -595,6 +655,7 @@ class MyWallpaperService : WallpaperService() {
             // Safety check - don't draw if no drawable
             if (currentDrawable == null) {
                 Log.w("WallE", "drawFrame called but currentDrawable is null, skipping")
+                AppLogger.w("drawFrame skipped - currentDrawable is null")
                 return
             }
             
@@ -603,6 +664,9 @@ class MyWallpaperService : WallpaperService() {
             try {
                 canvas = holder.lockCanvas()
                 if (canvas != null) {
+                    // Successfully locked canvas - reset retry counter
+                    drawRetryCount = 0
+                    
                     if (currentDrawable != null) {
                         // Draw current wallpaper at full opacity with center-crop
                         val bounds = calculateCenterCropBounds(currentDrawable!!, canvas.width, canvas.height)
@@ -669,6 +733,19 @@ class MyWallpaperService : WallpaperService() {
             } finally {
                 if (canvas != null) {
                     holder.unlockCanvasAndPost(canvas)
+                } else {
+                    // Canvas lock failed - surface not ready
+                    drawRetryCount++
+                    if (drawRetryCount <= maxDrawRetries) {
+                        Log.w("WallE", "lockCanvas() returned null (attempt $drawRetryCount/$maxDrawRetries) - retrying")
+                        AppLogger.w("Failed to lock canvas (attempt $drawRetryCount/$maxDrawRetries) - retrying in 200ms")
+                        // Retry drawing after a short delay
+                        handler.postDelayed({ drawFrame() }, 200)
+                    } else {
+                        Log.e("WallE", "Failed to lock canvas after $maxDrawRetries attempts - giving up")
+                        AppLogger.e("Failed to lock canvas after $maxDrawRetries attempts")
+                        drawRetryCount = 0 // Reset for next time
+                    }
                 }
             }
         }
@@ -828,15 +905,41 @@ class MyWallpaperService : WallpaperService() {
         override fun onVisibilityChanged(visible: Boolean) {
             super.onVisibilityChanged(visible)
             isVisible = visible
+            Log.d("WallE", "onVisibilityChanged: visible=$visible, currentDrawable=${currentDrawable != null}")
+            
             // Redraw immediately when visibility changes to apply blur if needed
             if (visible) {
+                // If drawable is null, try to reload it from shared state or current URI
+                if (currentDrawable == null) {
+                    Log.w("WallE", "Drawable is null on visibility change, attempting to reload...")
+                    AppLogger.w("Visibility changed but drawable is null - attempting recovery")
+                    val currentUri = settingsPrefs.getString("current_wallpaper_uri", null)
+                    if (currentUri != null) {
+                        val reloadedDrawable = loadDrawableFromUri(currentUri)
+                        if (reloadedDrawable != null) {
+                            currentDrawable = reloadedDrawable
+                            Log.d("WallE", "Successfully reloaded drawable from: $currentUri")
+                            AppLogger.i("Successfully recovered drawable on visibility change")
+                        } else {
+                            Log.e("WallE", "Failed to reload drawable, trying to sync from shared state")
+                            AppLogger.e("Failed to recover drawable - attempting sync")
+                            syncFromSharedState()
+                        }
+                    } else if (sharedCurrentImageUri != null) {
+                        Log.d("WallE", "No saved URI, syncing from shared state")
+                        syncFromSharedState()
+                    }
+                }
+                
                 // Clear cached blur when becoming visible to ensure fresh state check
                 cachedBlurredBitmap?.recycle()
                 cachedBlurredBitmap = null
                 drawFrame()
-                // Additional delayed redraws to catch keyguard state changes
-                handler.postDelayed({ drawFrame() }, 200)
-                handler.postDelayed({ drawFrame() }, 400)
+                // Multiple delayed redraws to catch keyguard state changes and surface readiness
+                handler.postDelayed({ drawFrame() }, 100)
+                handler.postDelayed({ drawFrame() }, 250)
+                handler.postDelayed({ drawFrame() }, 500)
+                handler.postDelayed({ drawFrame() }, 1000)
             } else {
                 drawFrame()
             }

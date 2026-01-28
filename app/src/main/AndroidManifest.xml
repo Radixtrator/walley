@@ -20,6 +20,10 @@
         android:maxSdkVersion="28" />
     <!-- Boot receiver permission to restart location service after reboot -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Required for exact alarms on Android 12+ -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!-- Alternative for Android 13+ (auto-granted for certain app types) -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
 
     <application
         android:allowBackup="true"
@@ -72,6 +76,12 @@
         <activity
             android:name=".MapActivity"
             android:label="Select Location" />
+
+        <activity
+            android:name=".LogViewerActivity"
+            android:label="Debug Logs"
+            android:theme="@style/Theme.WallE"
+            android:exported="false" />
 
     </application>
 

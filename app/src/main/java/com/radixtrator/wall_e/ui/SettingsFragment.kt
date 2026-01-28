@@ -238,6 +238,9 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
             val fileName = Uri.parse(currentWallpaperUri).lastPathSegment ?: "Unknown"
             binding.currentWallpaperInfo.text = fileName
             
+            // Update last switch time
+            updateLastSwitchTime()
+            
             // Set click listener to open in file explorer/gallery
             binding.goToCurrentButton.isEnabled = true
             binding.goToCurrentButton.setOnClickListener {
@@ -253,7 +256,35 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
             }
         } else {
             binding.currentWallpaperInfo.text = "No wallpaper set"
+            binding.lastSwitchTime.text = "Last switched: --"
             binding.goToCurrentButton.isEnabled = false
+        }
+    }
+    
+    private fun updateLastSwitchTime() {
+        val sharedPreferences = requireContext().getSharedPreferences("wallpaper_settings", android.content.Context.MODE_PRIVATE)
+        val lastSwitchTime = sharedPreferences.getLong("last_switch_time", 0)
+        
+        if (lastSwitchTime > 0) {
+            val elapsed = System.currentTimeMillis() - lastSwitchTime
+            val timeAgo = formatTimeAgo(elapsed)
+            binding.lastSwitchTime.text = "Last switched: $timeAgo"
+        } else {
+            binding.lastSwitchTime.text = "Last switched: --"
+        }
+    }
+    
+    private fun formatTimeAgo(millis: Long): String {
+        val seconds = millis / 1000
+        val minutes = seconds / 60
+        val hours = minutes / 60
+        val days = hours / 24
+        
+        return when {
+            days > 0 -> "$days day${if (days > 1) "s" else ""} ago"
+            hours > 0 -> "$hours hour${if (hours > 1) "s" else ""} ago"
+            minutes > 0 -> "$minutes minute${if (minutes > 1) "s" else ""} ago"
+            else -> "$seconds second${if (seconds != 1L) "s" else ""} ago"
         }
     }
 
