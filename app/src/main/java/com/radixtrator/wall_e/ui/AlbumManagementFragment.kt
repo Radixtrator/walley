@@ -1,6 +1,7 @@
 package com.radixtrator.wall_e.ui
 
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -9,6 +10,8 @@ import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.radixtrator.wall_e.PremiumActivity
+import com.radixtrator.wall_e.PremiumManager
 import com.radixtrator.wall_e.databinding.FragmentAlbumManagementBinding
 
 class AlbumManagementFragment : Fragment() {
@@ -67,11 +70,41 @@ class AlbumManagementFragment : Fragment() {
 
         albumViewModel.albums.observe(viewLifecycleOwner) { albums ->
             albumAdapter.updateAlbums(albums)
+            updateEmptyState(albums.isEmpty())
         }
 
         binding.addAlbumFab.setOnClickListener {
-            AddAlbumDialogFragment().show(parentFragmentManager, "AddAlbumDialog")
+            showAddAlbumDialog()
         }
+        
+        binding.createFirstAlbumButton.setOnClickListener {
+            showAddAlbumDialog()
+        }
+    }
+    
+    private fun showAddAlbumDialog() {
+        val currentAlbumCount = albumViewModel.albums.value?.size ?: 0
+        
+        if (PremiumManager.canAddAlbum(currentAlbumCount)) {
+            AddAlbumDialogFragment().show(parentFragmentManager, "AddAlbumDialog")
+        } else {
+            // Show premium upsell dialog
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Album Limit Reached")
+                .setMessage("Free users can create ${PremiumManager.FREE_ALBUM_LIMIT} album. Upgrade to Premium for unlimited albums!")
+                .setPositiveButton("Upgrade") { _, _ ->
+                    startActivity(Intent(requireContext(), PremiumActivity::class.java))
+                }
+                .setNegativeButton("Maybe Later", null)
+                .show()
+        }
+    }
+    
+    private fun updateEmptyState(isEmpty: Boolean) {
+        binding.emptyState.visibility = if (isEmpty) android.view.View.VISIBLE else android.view.View.GONE
+        binding.albumsRecyclerView.visibility = if (isEmpty) android.view.View.GONE else android.view.View.VISIBLE
+        // Hide FAB when showing empty state (button in empty state serves same purpose)
+        binding.addAlbumFab.visibility = if (isEmpty) android.view.View.GONE else android.view.View.VISIBLE
     }
 
     private fun showDeleteConfirmation(album: com.radixtrator.wall_e.data.Album) {

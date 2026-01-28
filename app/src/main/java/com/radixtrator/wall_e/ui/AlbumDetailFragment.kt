@@ -159,14 +159,7 @@ class AlbumDetailFragment : Fragment() {
             if (album != null) {
                 binding.albumNameTitle.text = album.name
                 imageAdapter.updateImages(album.imageUris)
-                
-                if (album.imageUris.isEmpty()) {
-                    binding.emptyStateText.visibility = View.VISIBLE
-                    binding.imagesRecyclerView.visibility = View.GONE
-                } else {
-                    binding.emptyStateText.visibility = View.GONE
-                    binding.imagesRecyclerView.visibility = View.VISIBLE
-                }
+                updateEmptyState(album.imageUris.isEmpty())
             } else {
                 // Album not found, show error and go back
                 Toast.makeText(context, "Album not found", Toast.LENGTH_SHORT).show()
@@ -174,9 +167,20 @@ class AlbumDetailFragment : Fragment() {
             }
         }
     }
+    
+    private fun updateEmptyState(isEmpty: Boolean) {
+        binding.emptyState.visibility = if (isEmpty) View.VISIBLE else View.GONE
+        binding.imagesRecyclerView.visibility = if (isEmpty) View.GONE else View.VISIBLE
+        // Hide FAB when showing empty state (button in empty state serves same purpose)
+        binding.addImagesFab.visibility = if (isEmpty) View.GONE else View.VISIBLE
+    }
 
     private fun setupClickListeners() {
         binding.addImagesFab.setOnClickListener {
+            checkPermissionAndShowDialog()
+        }
+        
+        binding.addFirstImagesButton.setOnClickListener {
             checkPermissionAndShowDialog()
         }
         

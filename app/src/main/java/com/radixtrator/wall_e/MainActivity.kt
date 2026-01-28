@@ -38,6 +38,13 @@ class MainActivity : AppCompatActivity(),
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        
+        // Check if onboarding should be shown
+        if (OnboardingActivity.shouldShowOnboarding(this)) {
+            startActivity(Intent(this, OnboardingActivity::class.java))
+            finish()
+            return
+        }
 
         // Initialize app logger
         AppLogger.init(this)
@@ -120,6 +127,12 @@ class MainActivity : AppCompatActivity(),
         binding.detailFragmentContainer.visibility = View.VISIBLE
         
         supportFragmentManager.beginTransaction()
+            .setCustomAnimations(
+                R.anim.slide_in_right,
+                R.anim.slide_out_left,
+                R.anim.slide_in_left,
+                R.anim.slide_out_right
+            )
             .replace(R.id.detail_fragment_container, fragment)
             .addToBackStack(null)
             .commit()

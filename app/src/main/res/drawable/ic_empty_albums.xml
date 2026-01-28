@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp"
+    android:height="120dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    
+    <!-- Back photo frame -->
+    <path
+        android:fillColor="?attr/colorOutline"
+        android:pathData="M4,6h16v12H4V6z M6,8v8h12V8H6z" />
+    
+    <!-- Front photo frame -->
+    <path
+        android:fillColor="?attr/colorPrimary"
+        android:pathData="M2,4h16v12H2V4z M4,6v8h12V6H4z" />
+    
+    <!-- Mountain in photo -->
+    <path
+        android:fillColor="?attr/colorOnPrimary"
+        android:pathData="M6,12l2,-2l2,2l3,-3l3,3v2H6z" />
+    
+    <!-- Sun in photo -->
+    <path
+        android:fillColor="?attr/colorOnPrimary"
+        android:pathData="M14,8m-1,0a1,1 0,1 1,2 0a1,1 0,1 1,-2 0" />
+    
+    <!-- Plus sign -->
+    <path
+        android:fillColor="?attr/colorPrimary"
+        android:pathData="M19,15h2v2h2v2h-2v2h-2v-2h-2v-2h2z" />
+    
+</vector>

@@ -34,6 +34,8 @@ import com.radixtrator.wall_e.BackupManager
 import com.radixtrator.wall_e.GeofenceManager
 import com.radixtrator.wall_e.LocationRuleService
 import com.radixtrator.wall_e.MyWallpaperService
+import com.radixtrator.wall_e.PremiumActivity
+import com.radixtrator.wall_e.PremiumManager
 import com.radixtrator.wall_e.R
 import com.radixtrator.wall_e.RulePriorityManager
 import com.radixtrator.wall_e.TimeRuleScheduler
@@ -274,10 +276,21 @@ class SettingsFragment : Fragment(),
         menuHost.addMenuProvider(object : MenuProvider {
             override fun onCreateMenu(menu: Menu, menuInflater: MenuInflater) {
                 menuInflater.inflate(R.menu.menu_settings, menu)
+                // Hide premium option if already premium
+                menu.findItem(R.id.action_premium)?.isVisible = !PremiumManager.isPremiumUser()
+            }
+            
+            override fun onPrepareMenu(menu: Menu) {
+                // Update premium menu visibility each time menu is shown
+                menu.findItem(R.id.action_premium)?.isVisible = !PremiumManager.isPremiumUser()
             }
 
             override fun onMenuItemSelected(menuItem: MenuItem): Boolean {
                 return when (menuItem.itemId) {
+                    R.id.action_premium -> {
+                        startActivity(Intent(requireContext(), PremiumActivity::class.java))
+                        true
+                    }
                     R.id.action_backup -> {
                         performBackup()
                         true
@@ -293,6 +306,12 @@ class SettingsFragment : Fragment(),
                             .show()
                         true
                     }
+                    R.id.action_onboarding -> {
+                        // Reset onboarding and show it again
+                        com.radixtrator.wall_e.OnboardingActivity.resetOnboarding(requireContext())
+                        startActivity(Intent(requireContext(), com.radixtrator.wall_e.OnboardingActivity::class.java))
+                        true
+                    }
                     R.id.action_about -> {
                         startActivity(Intent(requireContext(), com.radixtrator.wall_e.AboutActivity::class.java))
                         true
@@ -306,6 +325,13 @@ class SettingsFragment : Fragment(),
     private fun setupCollapsibleRulesSection() {
         var isExpanded = false
         
+        // Setup premium upsell banner
+        updateRulesPremiumUI()
+        
+        binding.unlockRulesButton.setOnClickListener {
+            startActivity(Intent(requireContext(), PremiumActivity::class.java))
+        }
+        
         binding.rulesHeader.setOnClickListener {
             isExpanded = !isExpanded
             
@@ -317,6 +343,17 @@ class SettingsFragment : Fragment(),
                 binding.rulesExpandIcon.rotation = 0f
             }
         }
+    }
+    
+    private fun updateRulesPremiumUI() {
+        val isPremium = PremiumManager.canUseRules()
+        
+        // Show/hide premium banner and content based on premium status
+        binding.premiumRulesBanner.visibility = if (isPremium) View.GONE else View.VISIBLE
+        binding.rulesPremiumContent.visibility = if (isPremium) View.VISIBLE else View.GONE
+        
+        // Hide the FAB if user is not premium
+        binding.addRuleFab.visibility = if (isPremium) View.VISIBLE else View.GONE
     }
     
     private fun setupRulePriority() {
@@ -634,6 +671,8 @@ class SettingsFragment : Fragment(),
         setupCurrentWallpaperBanner()
         // Check if wallpaper is set
         checkWallpaper()
+        // Refresh premium UI (user might have just purchased)
+        updateRulesPremiumUI()
     }
 
     private fun checkWallpaper() {

@@ -218,6 +218,29 @@ class MyWallpaperService : WallpaperService() {
         // Called by the shared timer runnable
         fun executeScheduledUpdate() {
             Log.d("WallE", "executeScheduledUpdate called - images count: ${slideshowImages.size}")
+            
+            // Health check: ensure current drawable is still valid before proceeding
+            val drawableNeedsRecovery = currentDrawable == null || 
+                (currentDrawable is BitmapDrawable && 
+                 (currentDrawable as BitmapDrawable).bitmap?.isRecycled == true)
+            
+            if (drawableNeedsRecovery) {
+                Log.w("WallE", "executeScheduledUpdate: drawable needs recovery before continuing")
+                AppLogger.w("Scheduled update: drawable invalid, recovering first")
+                
+                // Try to recover the current wallpaper
+                val savedUri = settingsPrefs.getString("current_wallpaper_uri", null)
+                if (savedUri != null) {
+                    val reloadedDrawable = loadDrawableFromUri(savedUri)
+                    if (reloadedDrawable != null) {
+                        currentDrawable = reloadedDrawable
+                        Log.d("WallE", "executeScheduledUpdate: recovered drawable")
+                        // Draw the recovered drawable before proceeding
+                        drawFrame()
+                    }
+                }
+            }
+            
             if (slideshowImages.isNotEmpty()) {
                 // Try to load the next wallpaper, with retry logic
                 var attempts = 0
@@ -659,11 +682,56 @@ class MyWallpaperService : WallpaperService() {
                 return
             }
             
-            // Safety check - don't draw if no drawable
-            if (currentDrawable == null) {
-                Log.w("WallE", "drawFrame called but currentDrawable is null, skipping")
-                AppLogger.w("drawFrame skipped - currentDrawable is null")
-                return
+            // Recovery check - if drawable is null or recycled, try to reload it
+            val needsRecovery = currentDrawable == null || 
+                (currentDrawable is BitmapDrawable && 
+                 (currentDrawable as BitmapDrawable).bitmap?.isRecycled == true)
+            
+            if (needsRecovery) {
+                Log.w("WallE", "drawFrame: drawable is null or recycled, attempting recovery...")
+                AppLogger.w("drawFrame: attempting drawable recovery")
+                
+                // Try to reload from saved URI first
+                val savedUri = settingsPrefs.getString("current_wallpaper_uri", null)
+                if (savedUri != null) {
+                    val reloadedDrawable = loadDrawableFromUri(savedUri)
+                    if (reloadedDrawable != null) {
+                        currentDrawable = reloadedDrawable
+                        Log.d("WallE", "drawFrame: recovered drawable from saved URI: $savedUri")
+                        AppLogger.i("drawFrame: recovered drawable successfully")
+                    }
+                }
+                
+                // If still null, try shared state
+                if (currentDrawable == null && sharedCurrentImageUri != null) {
+                    val reloadedDrawable = loadDrawableFromUri(sharedCurrentImageUri!!)
+                    if (reloadedDrawable != null) {
+                        currentDrawable = reloadedDrawable
+                        Log.d("WallE", "drawFrame: recovered drawable from shared state")
+                    }
+                }
+                
+                // If still null after recovery attempts, try first slideshow image
+                if (currentDrawable == null && slideshowImages.isNotEmpty()) {
+                    val firstImage = slideshowImages.firstOrNull()
+                    if (firstImage != null) {
+                        val reloadedDrawable = loadDrawableFromUri(firstImage)
+                        if (reloadedDrawable != null) {
+                            currentDrawable = reloadedDrawable
+                            sharedCurrentImageUri = firstImage
+                            settingsPrefs.edit().putString("current_wallpaper_uri", firstImage).apply()
+                            Log.d("WallE", "drawFrame: recovered using first slideshow image")
+                            AppLogger.i("drawFrame: recovered using first slideshow image")
+                        }
+                    }
+                }
+                
+                // Final check - if still null, can't draw
+                if (currentDrawable == null) {
+                    Log.e("WallE", "drawFrame: recovery failed, cannot draw")
+                    AppLogger.e("drawFrame: all recovery attempts failed")
+                    return
+                }
             }
             
             val holder = surfaceHolder
@@ -718,14 +786,28 @@ class MyWallpaperService : WallpaperService() {
                         if (shouldBlur && currentDrawable is BitmapDrawable) {
                             // Apply blur effect - use cached version if available
                             Log.d("WallE", "Applying blur with strength=$blurStrength...")
-                            if (cachedBlurredBitmap == null) {
-                                val bitmap = (currentDrawable as BitmapDrawable).bitmap
-                                cachedBlurredBitmap = applyBlur(bitmap, blurStrength)
+                            val sourceBitmap = (currentDrawable as BitmapDrawable).bitmap
+                            
+                            // Check if source bitmap is still valid
+                            if (sourceBitmap == null || sourceBitmap.isRecycled) {
+                                Log.w("WallE", "Source bitmap is null or recycled, cannot blur - drawing unblurred")
+                                currentDrawable?.draw(canvas)
+                            } else {
+                                // Also check if cached blur is still valid
+                                if (cachedBlurredBitmap == null || cachedBlurredBitmap?.isRecycled == true) {
+                                    cachedBlurredBitmap = applyBlur(sourceBitmap, blurStrength)
+                                }
+                                
+                                if (cachedBlurredBitmap != null && cachedBlurredBitmap?.isRecycled == false) {
+                                    val blurredDrawable = BitmapDrawable(resources, cachedBlurredBitmap)
+                                    blurredDrawable.bounds = bounds
+                                    blurredDrawable.draw(canvas)
+                                    Log.d("WallE", "Blur applied!")
+                                } else {
+                                    // Fallback to unblurred if blur failed
+                                    currentDrawable?.draw(canvas)
+                                }
                             }
-                            val blurredDrawable = BitmapDrawable(resources, cachedBlurredBitmap)
-                            blurredDrawable.bounds = bounds
-                            blurredDrawable.draw(canvas)
-                            Log.d("WallE", "Blur applied!")
                         } else {
                             // Clear cached blur when not needed (unlocked state)
                             if (cachedBlurredBitmap != null) {

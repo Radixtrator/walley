@@ -78,6 +78,17 @@
             android:name=".AboutActivity"
             android:exported="false"
             android:theme="@style/Theme.WallE" />
+        
+        <activity
+            android:name=".OnboardingActivity"
+            android:exported="false"
+            android:theme="@style/Theme.WallE" />
+            
+        <activity
+            android:name=".PremiumActivity"
+            android:exported="false"
+            android:label="Go Premium"
+            android:theme="@style/Theme.WallE" />
 
         <activity
             android:name=".MapActivity"

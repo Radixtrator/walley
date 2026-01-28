@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="200dp"
+    android:height="200dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+    
+    <!-- Phone outline -->
+    <path
+        android:fillColor="?attr/colorSurfaceVariant"
+        android:pathData="M25,10h50c3,0 5,2 5,5v70c0,3 -2,5 -5,5H25c-3,0 -5,-2 -5,-5V15c0,-3 2,-5 5,-5z" />
+    
+    <!-- Screen -->
+    <path
+        android:fillColor="?attr/colorPrimary"
+        android:pathData="M25,18h50v60H25z" />
+    
+    <!-- Photo 1 (mountain) -->
+    <path
+        android:fillColor="?attr/colorOnPrimary"
+        android:pathData="M30,65l10,-15l8,10l12,-20l15,25z" />
+    
+    <!-- Sun -->
+    <path
+        android:fillColor="?attr/colorOnPrimary"
+        android:pathData="M60,30m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
+    
+    <!-- Home button -->
+    <path
+        android:fillColor="?attr/colorOutline"
+        android:pathData="M50,82m-3,0a3,3 0,1 1,6 0a3,3 0,1 1,-6 0" />
+    
+</vector>

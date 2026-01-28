@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="200dp"
+    android:height="200dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+    
+    <!-- Clock face -->
+    <path
+        android:fillColor="?attr/colorPrimaryContainer"
+        android:pathData="M50,10m-35,0a35,35 0,1 1,70 0a35,35 0,1 1,-70 0" />
+    
+    <!-- Clock center -->
+    <path
+        android:fillColor="?attr/colorPrimary"
+        android:pathData="M50,45m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
+    
+    <!-- Hour hand -->
+    <path
+        android:strokeColor="?attr/colorPrimary"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:pathData="M50,45L50,28" />
+    
+    <!-- Minute hand -->
+    <path
+        android:strokeColor="?attr/colorPrimary"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:pathData="M50,45L65,45" />
+    
+    <!-- Location pin -->
+    <path
+        android:fillColor="?attr/colorPrimary"
+        android:pathData="M75,70c0,8 -10,18 -10,18s-10,-10 -10,-18c0,-6 4,-10 10,-10s10,4 10,10z" />
+    <path
+        android:fillColor="?attr/colorOnPrimary"
+        android:pathData="M65,70m-3,0a3,3 0,1 1,6 0a3,3 0,1 1,-6 0" />
+    
+    <!-- Automation arrows -->
+    <path
+        android:strokeColor="?attr/colorOnPrimaryContainer"
+        android:strokeWidth="2"
+        android:pathData="M20,75l10,0l0,-10M20,75l0,-10l10,0" />
+    
+</vector>

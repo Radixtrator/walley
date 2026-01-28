@@ -308,6 +308,66 @@
                 android:paddingStart="16dp"
                 android:paddingEnd="16dp"
                 android:paddingBottom="16dp">
+                
+                <!-- Premium Upsell Banner (shown when not premium) -->
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/premium_rules_banner"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:layout_marginBottom="8dp"
+                    android:visibility="gone"
+                    app:cardBackgroundColor="?attr/colorPrimaryContainer"
+                    app:cardCornerRadius="12dp"
+                    app:cardElevation="0dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="16dp"
+                        android:gravity="center">
+
+                        <ImageView
+                            android:layout_width="32dp"
+                            android:layout_height="32dp"
+                            android:src="@android:drawable/ic_lock_lock"
+                            android:contentDescription="Premium"
+                            app:tint="?attr/colorOnPrimaryContainer" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:text="Premium Feature"
+                            android:textStyle="bold"
+                            android:textColor="?attr/colorOnPrimaryContainer" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="Upgrade to unlock automation rules"
+                            android:textColor="?attr/colorOnPrimaryContainer"
+                            android:textAlignment="center" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/unlock_rules_button"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:text="Unlock Now" />
+
+                    </LinearLayout>
+
+                </com.google.android.material.card.MaterialCardView>
+                
+                <!-- Rules Content (hidden when not premium) -->
+                <LinearLayout
+                    android:id="@+id/rules_premium_content"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
 
                 <!-- Location Rules Sub-section -->
                 <LinearLayout
@@ -436,6 +496,8 @@
                         android:text="Time rules take priority" />
 
                 </RadioGroup>
+                
+                </LinearLayout> <!-- End rules_premium_content -->
 
             </LinearLayout>
 
