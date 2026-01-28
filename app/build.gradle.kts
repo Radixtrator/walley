@@ -15,9 +15,6 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        
-        renderscriptTargetApi = 31
-        renderscriptSupportModeEnabled = true
     }
 
     buildTypes {
@@ -38,7 +35,6 @@ android {
     }
     buildFeatures {
         viewBinding = true
-        renderScript = true
     }
 }
 

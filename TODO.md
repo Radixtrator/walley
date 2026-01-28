@@ -4,12 +4,11 @@
 
 ### High Priority
 
-- [ ] **Replace RenderScript with Modern Blur**
+- [x] **Replace RenderScript with Modern Blur**
   - RenderScript is deprecated and will be removed
-  - Use RenderEffect (API 31+) for modern devices
-  - Implement StackBlur/FastBlur algorithm as fallback for older devices
-  - Alternative: Use Glide's built-in blur transformation
-  - Location: `MyWallpaperService.kt` → `applyBlurWithRenderScript()`
+  - Now uses RenderEffect (API 31+) for modern devices
+  - Uses StackBlur algorithm as fallback for older devices (API 24-30)
+  - Implementation: `BlurUtils.kt`
 
 ### Medium Priority
 

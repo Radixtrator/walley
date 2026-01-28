@@ -22,10 +22,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
-import android.renderscript.Allocation
-import android.renderscript.Element
-import android.renderscript.RenderScript
-import android.renderscript.ScriptIntrinsicBlur
 import android.service.wallpaper.WallpaperService
 import android.util.Log
 import android.view.GestureDetector
@@ -313,12 +309,6 @@ class MyWallpaperService : WallpaperService() {
         }
         
         private fun startTransition(newDrawable: Drawable, imageUri: String) {
-            // Safety check - should never happen but just in case
-            if (newDrawable == null) {
-                Log.e("WallE", "startTransition called with null drawable!")
-                return
-            }
-            
             Log.d("WallE", "Starting transition to: $imageUri")
             
             // Set the new wallpaper
@@ -781,90 +771,8 @@ class MyWallpaperService : WallpaperService() {
         }
 
         private fun applyBlur(bitmap: Bitmap, radius: Float): Bitmap {
-            // Note: RenderScript is deprecated but still functional
-            // RenderEffect requires View/RenderNode context which we don't have in WallpaperService
-            // For now, continue using RenderScript with @Suppress annotation
-            return applyBlurWithRenderScript(bitmap, radius)
-        }
-
-        @Suppress("DEPRECATION")
-        private fun applyBlurWithRenderScript(bitmap: Bitmap, radius: Float): Bitmap {
-            return try {
-                // For blur strength > 25, we downscale the image first, blur it, then upscale
-                // This creates a much stronger blur effect
-                val scaleFactor = if (radius > 25f) {
-                    // Scale down more for stronger blur (radius 100 = scale to 25%)
-                    0.25f + (0.75f * (100f - radius) / 75f)
-                } else {
-                    1f
-                }
-                
-                val actualRadius = radius.coerceIn(0f, 25f)
-                
-                // Downscale if needed
-                val scaledBitmap = if (scaleFactor < 1f) {
-                    val scaledWidth = (bitmap.width * scaleFactor).toInt().coerceAtLeast(1)
-                    val scaledHeight = (bitmap.height * scaleFactor).toInt().coerceAtLeast(1)
-                    Bitmap.createScaledBitmap(bitmap, scaledWidth, scaledHeight, true)
-                } else {
-                    bitmap
-                }
-                
-                val width = scaledBitmap.width
-                val height = scaledBitmap.height
-                
-                // Create output bitmap at scaled size
-                val scaledOutput = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                
-                // Create RenderScript instance
-                val rs = RenderScript.create(this@MyWallpaperService)
-                
-                // Create allocation for input and output
-                val input = Allocation.createFromBitmap(rs, scaledBitmap)
-                val output = Allocation.createFromBitmap(rs, scaledOutput)
-                
-                // Create blur script
-                val script = ScriptIntrinsicBlur.create(rs, Element.U8_4(rs))
-                script.setRadius(actualRadius)
-                script.setInput(input)
-                script.forEach(output)
-                
-                // Copy output to bitmap
-                output.copyTo(scaledOutput)
-                
-                // Clean up RenderScript
-                input.destroy()
-                output.destroy()
-                script.destroy()
-                rs.destroy()
-                
-                // Apply darkening overlay (30% darker)
-                val canvas = android.graphics.Canvas(scaledOutput)
-                val darkenPaint = android.graphics.Paint()
-                darkenPaint.color = android.graphics.Color.argb(77, 0, 0, 0) // 30% black overlay
-                canvas.drawRect(0f, 0f, scaledOutput.width.toFloat(), scaledOutput.height.toFloat(), darkenPaint)
-                
-                // If we downscaled, upscale back to original size
-                val finalBitmap = if (scaleFactor < 1f) {
-                    val upscaled = Bitmap.createScaledBitmap(scaledOutput, bitmap.width, bitmap.height, true)
-                    if (scaledBitmap != bitmap) scaledBitmap.recycle()
-                    scaledOutput.recycle()
-                    upscaled
-                } else {
-                    scaledOutput
-                }
-                
-                finalBitmap
-            } catch (e: Exception) {
-                Log.e("WallE", "Error applying blur with RenderScript", e)
-                // Return a copy of the bitmap with just darkening if blur fails (don't modify original)
-                val fallbackBitmap = bitmap.copy(Bitmap.Config.ARGB_8888, true)
-                val canvas = android.graphics.Canvas(fallbackBitmap)
-                val darkenPaint = android.graphics.Paint()
-                darkenPaint.color = android.graphics.Color.argb(77, 0, 0, 0)
-                canvas.drawRect(0f, 0f, fallbackBitmap.width.toFloat(), fallbackBitmap.height.toFloat(), darkenPaint)
-                fallbackBitmap
-            }
+            // Use modern BlurUtils - RenderEffect on API 31+, StackBlur for older devices
+            return BlurUtils.applyBlur(this@MyWallpaperService, bitmap, radius)
         }
 
         private fun loadAlbums(): List<Album> {

@@ -591,7 +591,6 @@ class SettingsFragment : Fragment(),
         val geofenceManager = GeofenceManager(requireContext())
         val rules = locationRuleViewModel.getAllLocationRules()
         geofenceManager.setupGeofences(rules)
-        Toast.makeText(context, "Location rules activated", Toast.LENGTH_SHORT).show()
     }
 
     private fun removeGeofences() {
