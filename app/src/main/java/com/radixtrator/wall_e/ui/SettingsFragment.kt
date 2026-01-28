@@ -11,10 +11,14 @@ import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.LayoutInflater
+import android.view.Menu
+import android.view.MenuInflater
+import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
+import android.widget.PopupMenu
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
@@ -23,19 +27,26 @@ import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.bumptech.glide.Glide
+import com.radixtrator.wall_e.BackupManager
 import com.radixtrator.wall_e.GeofenceManager
 import com.radixtrator.wall_e.LocationRuleService
 import com.radixtrator.wall_e.MyWallpaperService
 import com.radixtrator.wall_e.R
+import com.radixtrator.wall_e.RulePriorityManager
+import com.radixtrator.wall_e.TimeRuleScheduler
 import com.radixtrator.wall_e.data.LocationRule
+import com.radixtrator.wall_e.data.TimeRule
 import com.radixtrator.wall_e.databinding.FragmentSettingsBinding
 
-class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRuleDialogListener {
+class SettingsFragment : Fragment(), 
+    AddLocationRuleDialogFragment.AddLocationRuleDialogListener,
+    AddTimeRuleDialogFragment.AddTimeRuleDialogListener {
 
     private var _binding: FragmentSettingsBinding? = null
     private val binding get() = _binding!!
 
     private lateinit var locationRuleAdapter: LocationRuleAdapter
+    private lateinit var timeRuleAdapter: TimeRuleAdapter
     
     private val albumViewModel: AlbumViewModel by activityViewModels {
         AlbumViewModelFactory(requireActivity().application)
@@ -43,6 +54,17 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
     
     private val locationRuleViewModel: LocationRuleViewModel by activityViewModels {
         LocationRuleViewModelFactory(requireActivity().application)
+    }
+    
+    private val timeRuleViewModel: TimeRuleViewModel by activityViewModels {
+        TimeRuleViewModelFactory(requireActivity().application)
+    }
+
+    // File picker for restore
+    private val restoreFilePicker = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        uri?.let { performRestore(it) }
     }
 
     // Step 1: Request foreground location permissions
@@ -87,12 +109,45 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
         }
     }
 
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setHasOptionsMenu(true)
+    }
+
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?,
         savedInstanceState: Bundle?
     ): View {
         _binding = FragmentSettingsBinding.inflate(inflater, container, false)
         return binding.root
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onCreateOptionsMenu(menu: Menu, inflater: MenuInflater) {
+        inflater.inflate(R.menu.menu_settings, menu)
+        super.onCreateOptionsMenu(menu, inflater)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        return when (item.itemId) {
+            R.id.action_backup -> {
+                performBackup()
+                true
+            }
+            R.id.action_restore -> {
+                AlertDialog.Builder(requireContext())
+                    .setTitle("Restore Backup")
+                    .setMessage("This will replace all your current albums, rules, and settings with the backup. Continue?")
+                    .setPositiveButton("Restore") { _, _ ->
+                        restoreFilePicker.launch("application/json")
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+                true
+            }
+            else -> super.onOptionsItemSelected(item)
+        }
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -168,13 +223,161 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
             layoutManager = LinearLayoutManager(context)
             adapter = locationRuleAdapter
         }
-        binding.addLocationRuleButton.setOnClickListener {
-            AddLocationRuleDialogFragment().show(childFragmentManager, "AddLocationRuleDialog")
-        }
         loadLocationRules()
         
         // Check if service should be running based on enabled rules
         manageLocationService()
+        
+        // Time-based rules setup
+        timeRuleAdapter = TimeRuleAdapter(
+            onToggleRule = { rule, isEnabled ->
+                timeRuleViewModel.toggleTimeRule(rule.id, isEnabled)
+                manageTimeRules()
+            },
+            onEditRule = { rule ->
+                val editDialog = AddTimeRuleDialogFragment.newInstance(rule)
+                editDialog.show(childFragmentManager, "EditTimeRuleDialog")
+            },
+            onDeleteRule = { rule ->
+                timeRuleViewModel.deleteTimeRule(rule.id)
+                manageTimeRules()
+            }
+        )
+        binding.timeRulesRecyclerView.apply {
+            layoutManager = LinearLayoutManager(context)
+            adapter = timeRuleAdapter
+        }
+        loadTimeRules()
+        
+        // Start time rule scheduler if there are enabled rules
+        manageTimeRules()
+        
+        // Setup single FAB with popup menu
+        setupAddRuleFab()
+        
+        // Setup collapsible rules section
+        setupCollapsibleRulesSection()
+        
+        // Rule priority setup
+        setupRulePriority()
+    }
+    
+    private fun setupAddRuleFab() {
+        binding.addRuleFab.setOnClickListener { view ->
+            val popup = PopupMenu(requireContext(), view)
+            popup.menu.add(0, 1, 0, "Time Rule").setIcon(android.R.drawable.ic_menu_recent_history)
+            popup.menu.add(0, 2, 1, "Location Rule").setIcon(android.R.drawable.ic_menu_mylocation)
+            
+            // Try to show icons in popup menu
+            try {
+                val fieldPopup = PopupMenu::class.java.getDeclaredField("mPopup")
+                fieldPopup.isAccessible = true
+                val menuPopupHelper = fieldPopup.get(popup)
+                val setForceShowIcon = menuPopupHelper.javaClass.getDeclaredMethod("setForceShowIcon", Boolean::class.java)
+                setForceShowIcon.invoke(menuPopupHelper, true)
+            } catch (e: Exception) {
+                // Ignore if reflection fails
+            }
+            
+            popup.setOnMenuItemClickListener { item ->
+                when (item.itemId) {
+                    1 -> {
+                        AddTimeRuleDialogFragment().show(childFragmentManager, "AddTimeRuleDialog")
+                        true
+                    }
+                    2 -> {
+                        AddLocationRuleDialogFragment().show(childFragmentManager, "AddLocationRuleDialog")
+                        true
+                    }
+                    else -> false
+                }
+            }
+            popup.show()
+        }
+    }
+    
+    private fun setupCollapsibleRulesSection() {
+        var isExpanded = false
+        
+        binding.rulesHeader.setOnClickListener {
+            isExpanded = !isExpanded
+            
+            if (isExpanded) {
+                binding.rulesContent.visibility = View.VISIBLE
+                binding.rulesExpandIcon.rotation = 180f
+            } else {
+                binding.rulesContent.visibility = View.GONE
+                binding.rulesExpandIcon.rotation = 0f
+            }
+        }
+    }
+    
+    private fun setupRulePriority() {
+        // Load current priority setting
+        val currentPriority = RulePriorityManager.getPriority(requireContext())
+        
+        // Set the correct radio button
+        if (currentPriority == RulePriorityManager.PRIORITY_LOCATION_FIRST) {
+            binding.radioLocationFirst.isChecked = true
+        } else {
+            binding.radioTimeFirst.isChecked = true
+        }
+        
+        // Listen for changes
+        binding.rulePriorityRadioGroup.setOnCheckedChangeListener { _, checkedId ->
+            val priority = when (checkedId) {
+                R.id.radio_location_first -> RulePriorityManager.PRIORITY_LOCATION_FIRST
+                R.id.radio_time_first -> RulePriorityManager.PRIORITY_TIME_FIRST
+                else -> RulePriorityManager.PRIORITY_LOCATION_FIRST
+            }
+            RulePriorityManager.setPriority(requireContext(), priority)
+        }
+    }
+    
+    private fun performBackup() {
+        val uri = BackupManager.createBackup(requireContext())
+        if (uri != null) {
+            Toast.makeText(
+                requireContext(),
+                "Backup saved to Downloads folder",
+                Toast.LENGTH_LONG
+            ).show()
+        } else {
+            Toast.makeText(
+                requireContext(),
+                "Failed to create backup",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+    
+    private fun performRestore(uri: Uri) {
+        when (val result = BackupManager.restoreBackup(requireContext(), uri)) {
+            is BackupManager.RestoreResult.Success -> {
+                Toast.makeText(
+                    requireContext(),
+                    "Restored ${result.albumCount} albums, ${result.locationRuleCount} location rules, ${result.timeRuleCount} time rules",
+                    Toast.LENGTH_LONG
+                ).show()
+                
+                // Reload the UI to reflect restored data
+                loadSettings()
+                loadLocationRules()
+                loadTimeRules()
+                setupRulePriority()
+                
+                // Re-setup geofences and time rules
+                manageLocationService()
+                manageTimeRules()
+            }
+            is BackupManager.RestoreResult.Error -> {
+                Toast.makeText(
+                    requireContext(),
+                    result.message,
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
     }
 
     private fun saveSettings() {
@@ -291,6 +494,24 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
     private fun loadLocationRules() {
         locationRuleViewModel.locationRules.observe(viewLifecycleOwner) { rules ->
             locationRuleAdapter.updateRules(rules)
+        }
+    }
+    
+    private fun loadTimeRules() {
+        timeRuleViewModel.timeRules.observe(viewLifecycleOwner) { rules ->
+            timeRuleAdapter.updateRules(rules)
+        }
+    }
+    
+    private fun manageTimeRules() {
+        val hasEnabledRules = timeRuleViewModel.getAllTimeRules().any { it.isEnabled }
+        
+        if (hasEnabledRules) {
+            TimeRuleScheduler.schedulePeriodicCheck(requireContext())
+            // Also trigger an immediate check to apply any currently active rule
+            TimeRuleScheduler.triggerImmediateCheck(requireContext())
+        } else {
+            TimeRuleScheduler.cancelPeriodicCheck(requireContext())
         }
     }
 
@@ -428,6 +649,17 @@ class SettingsFragment : Fragment(), AddLocationRuleDialogFragment.AddLocationRu
             locationRuleViewModel.addLocationRule(rule)
         }
         manageLocationService()  // Start service if this is the first enabled rule
+    }
+    
+    override fun onTimeRuleAdded(rule: TimeRule) {
+        // Check if we're updating an existing rule or adding a new one
+        val existingRules = timeRuleViewModel.getAllTimeRules()
+        if (existingRules.any { it.id == rule.id }) {
+            timeRuleViewModel.updateTimeRule(rule)
+        } else {
+            timeRuleViewModel.addTimeRule(rule)
+        }
+        manageTimeRules()  // Start scheduler if this is the first enabled rule
     }
 
     override fun onDestroyView() {

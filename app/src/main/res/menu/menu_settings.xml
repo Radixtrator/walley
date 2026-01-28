@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+    
+    <item
+        android:id="@+id/action_backup"
+        android:title="Backup"
+        android:icon="@android:drawable/ic_menu_upload"
+        app:showAsAction="never" />
+    
+    <item
+        android:id="@+id/action_restore"
+        android:title="Restore"
+        android:icon="@android:drawable/ic_menu_revert"
+        app:showAsAction="never" />
+        
+</menu>

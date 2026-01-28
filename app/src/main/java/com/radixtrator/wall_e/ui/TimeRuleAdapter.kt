@@ -1,0 +1,74 @@
+package com.radixtrator.wall_e.ui
+
+import android.view.LayoutInflater
+import android.view.ViewGroup
+import androidx.recyclerview.widget.RecyclerView
+import com.radixtrator.wall_e.data.TimeRule
+import com.radixtrator.wall_e.databinding.ItemTimeRuleBinding
+
+class TimeRuleAdapter(
+    private val onToggleRule: (TimeRule, Boolean) -> Unit,
+    private val onEditRule: (TimeRule) -> Unit,
+    private val onDeleteRule: (TimeRule) -> Unit
+) : RecyclerView.Adapter<TimeRuleAdapter.TimeRuleViewHolder>() {
+
+    private val rules = mutableListOf<TimeRule>()
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): TimeRuleViewHolder {
+        val binding = ItemTimeRuleBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+        return TimeRuleViewHolder(binding)
+    }
+
+    override fun onBindViewHolder(holder: TimeRuleViewHolder, position: Int) {
+        holder.bind(rules[position])
+    }
+
+    override fun getItemCount(): Int = rules.size
+
+    fun updateRules(newRules: List<TimeRule>?) {
+        this.rules.clear()
+        if (newRules != null) {
+            this.rules.addAll(newRules)
+        }
+        notifyDataSetChanged()
+    }
+
+    inner class TimeRuleViewHolder(private val binding: ItemTimeRuleBinding) : RecyclerView.ViewHolder(binding.root) {
+        fun bind(rule: TimeRule) {
+            // Rule name
+            binding.ruleName.text = rule.ruleName
+            
+            // Time range
+            binding.timeRange.text = "${rule.getFormattedStartTime()} - ${rule.getFormattedEndTime()}"
+            
+            // Days of week
+            binding.daysOfWeek.text = rule.getFormattedDays()
+            
+            // Album count
+            binding.albumInfo.text = "${rule.albumIds.size} album${if (rule.albumIds.size != 1) "s" else ""}"
+            
+            // Active indicator
+            if (rule.isEnabled && rule.isActiveNow()) {
+                binding.activeIndicator.visibility = android.view.View.VISIBLE
+            } else {
+                binding.activeIndicator.visibility = android.view.View.GONE
+            }
+            
+            // Enable/Disable switch
+            binding.ruleEnabledSwitch.isChecked = rule.isEnabled
+            binding.ruleEnabledSwitch.setOnCheckedChangeListener { _, isChecked ->
+                onToggleRule(rule, isChecked)
+            }
+            
+            // Edit button
+            binding.editButton.setOnClickListener {
+                onEditRule(rule)
+            }
+            
+            // Delete button
+            binding.deleteButton.setOnClickListener {
+                onDeleteRule(rule)
+            }
+        }
+    }
+}

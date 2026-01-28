@@ -51,6 +51,9 @@ class MainActivity : AppCompatActivity(),
         
         // Schedule periodic album cleanup (every 12 hours)
         AlbumCleanupScheduler.schedulePeriodicCleanup(this)
+        
+        // Schedule time rule checks (every 15 minutes) if there are enabled rules
+        scheduleTimeRulesIfNeeded()
 
         // Handle window insets for status bar and navigation bar
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, windowInsets ->
@@ -120,5 +123,15 @@ class MainActivity : AppCompatActivity(),
             .replace(R.id.detail_fragment_container, fragment)
             .addToBackStack(null)
             .commit()
+    }
+    
+    private fun scheduleTimeRulesIfNeeded() {
+        val prefs = getSharedPreferences("time_rules_prefs", MODE_PRIVATE)
+        val rulesJson = prefs.getString("time_rules", null)
+        
+        if (rulesJson != null && rulesJson.contains("\"isEnabled\":true")) {
+            // There are enabled time rules, schedule the worker
+            TimeRuleScheduler.schedulePeriodicCheck(this)
+        }
     }
 }

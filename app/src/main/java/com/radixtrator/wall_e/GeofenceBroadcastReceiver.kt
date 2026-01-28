@@ -59,6 +59,20 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
             if (shouldTrigger) {
                 Log.d(TAG, "Activating rule '${rule.locationName}'")
                 activateAlbumsForRule(context, rule)
+                
+                // Mark this location rule as active (for priority system)
+                if (geofenceTransition == Geofence.GEOFENCE_TRANSITION_ENTER) {
+                    RulePriorityManager.markLocationRuleActive(context, rule.id)
+                }
+            }
+            
+            // Clear active location rule when leaving a geofence (if it was the active one)
+            if (geofenceTransition == Geofence.GEOFENCE_TRANSITION_EXIT) {
+                val activeRuleId = RulePriorityManager.getActiveLocationRuleId(context)
+                if (activeRuleId == rule.id) {
+                    RulePriorityManager.clearActiveLocationRule(context)
+                    Log.d(TAG, "Cleared active location rule on exit")
+                }
             }
         }
     }
