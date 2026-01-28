@@ -14,7 +14,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.activityViewModels
-import com.google.android.material.slider.Slider
 import com.google.android.material.switchmaterial.SwitchMaterial
 import com.radixtrator.wall_e.MapActivity
 import com.radixtrator.wall_e.R
@@ -64,8 +63,16 @@ class AddLocationRuleDialogFragment : DialogFragment() {
             val data = result.data
             selectedLatitude = data?.getDoubleExtra("latitude", 0.0) ?: 0.0
             selectedLongitude = data?.getDoubleExtra("longitude", 0.0) ?: 0.0
+            selectedRadiusMeters = data?.getFloatExtra("radius", 100f) ?: 100f
+            
+            // Update location display with radius
+            val radiusText = if (selectedRadiusMeters >= 1000) {
+                String.format("%.1f km", selectedRadiusMeters / 1000)
+            } else {
+                "${selectedRadiusMeters.toInt()} m"
+            }
             dialogView?.findViewById<TextView>(R.id.selected_location_text_view)?.apply {
-                text = "Lat: $selectedLatitude, Lng: $selectedLongitude"
+                text = "Location selected (radius: $radiusText)"
                 visibility = View.VISIBLE
             }
             updateAddButtonState()
@@ -87,8 +94,6 @@ class AddLocationRuleDialogFragment : DialogFragment() {
         val albumListView = view.findViewById<ListView>(R.id.album_list_view)
         val noAlbumsTextView = view.findViewById<TextView>(R.id.no_albums_text_view)
         val selectLocationButton = view.findViewById<Button>(R.id.select_location_button)
-        val radiusSlider = view.findViewById<Slider>(R.id.radius_slider)
-        val radiusValueText = view.findViewById<TextView>(R.id.radius_value)
         
         // Pre-populate fields if editing
         editingRule?.let { rule ->
@@ -98,11 +103,15 @@ class AddLocationRuleDialogFragment : DialogFragment() {
             selectedRadiusMeters = rule.radiusMeters
             selectedAlbumIds.addAll(rule.albumIds)
             triggerSwitch.isChecked = rule.triggerOnArrive
-            radiusSlider.value = rule.radiusMeters
             
-            // Update location display
+            // Update location display with radius
+            val radiusText = if (rule.radiusMeters >= 1000) {
+                String.format("%.1f km", rule.radiusMeters / 1000)
+            } else {
+                "${rule.radiusMeters.toInt()} m"
+            }
             view.findViewById<TextView>(R.id.selected_location_text_view)?.apply {
-                text = "Lat: $selectedLatitude, Lng: $selectedLongitude"
+                text = "Location selected (radius: $radiusText)"
                 visibility = View.VISIBLE
             }
         }
@@ -115,16 +124,6 @@ class AddLocationRuleDialogFragment : DialogFragment() {
             } else {
                 triggerSwitch.text = "When Leaving"
                 triggerDescription.text = "Albums activate when you leave this location"
-            }
-        }
-
-        // Set up radius slider
-        radiusSlider.addOnChangeListener { _, value, _ ->
-            selectedRadiusMeters = value
-            radiusValueText.text = if (value >= 1000) {
-                String.format("%.1f km", value / 1000)
-            } else {
-                "${value.toInt()} meters"
             }
         }
 

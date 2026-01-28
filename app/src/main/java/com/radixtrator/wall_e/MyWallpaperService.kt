@@ -79,6 +79,7 @@ class MyWallpaperService : WallpaperService() {
         private var isKeyguardGoingAway = false // Track when unlocking
         private var drawRetryCount = 0 // Track canvas lock retry attempts
         private val maxDrawRetries = 5 // Maximum retry attempts for canvas lock
+        private var isSurfaceValid = false // Track if surface is still valid
         
         // Double tap detection using GestureDetector (lazy to ensure context is available)
         private val gestureDetector by lazy {
@@ -372,6 +373,9 @@ class MyWallpaperService : WallpaperService() {
                 if (newDrawable != null) {
                     currentDrawable = newDrawable
                     
+                    // Also persist to preferences for recovery on service restart
+                    settingsPrefs.edit().putString("current_wallpaper_uri", sharedCurrentImageUri).apply()
+                    
                     if (isVisible) {
                         drawFrame()
                     }
@@ -399,6 +403,9 @@ class MyWallpaperService : WallpaperService() {
 
         override fun onSurfaceCreated(holder: SurfaceHolder) {
             super.onSurfaceCreated(holder)
+            
+            // Mark surface as valid
+            isSurfaceValid = true
             
             // Initialize app logger
             AppLogger.init(this@MyWallpaperService)
@@ -557,13 +564,19 @@ class MyWallpaperService : WallpaperService() {
                     targetHeight = displayMetrics.heightPixels
                 }
                 
+                // Read the entire stream into a byte array first (prevents race condition)
+                val imageBytes = contentResolver.openInputStream(uri)?.use { stream ->
+                    stream.readBytes()
+                } ?: run {
+                    Log.e("WallE", "Failed to open input stream for: $uriString")
+                    return null
+                }
+                
                 // First, decode just the image bounds (not the full image)
                 val options = BitmapFactory.Options().apply {
                     inJustDecodeBounds = true
                 }
-                var inputStream = contentResolver.openInputStream(uri)
-                BitmapFactory.decodeStream(inputStream, null, options)
-                inputStream?.close()
+                BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, options)
                 
                 // Calculate inSampleSize to load a smaller version
                 options.inSampleSize = calculateInSampleSize(
@@ -575,9 +588,7 @@ class MyWallpaperService : WallpaperService() {
                 
                 // Now decode the actual bitmap at reduced size
                 options.inJustDecodeBounds = false
-                inputStream = contentResolver.openInputStream(uri)
-                val bitmap = BitmapFactory.decodeStream(inputStream, null, options)
-                inputStream?.close()
+                val bitmap = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, options)
                 
                 if (bitmap == null) {
                     Log.e("WallE", "Failed to decode bitmap from: $uriString")
@@ -652,6 +663,12 @@ class MyWallpaperService : WallpaperService() {
         }
 
         private fun drawFrame() {
+            // Safety check - don't draw if surface is no longer valid
+            if (!isSurfaceValid) {
+                Log.w("WallE", "drawFrame called but surface is invalid, skipping")
+                return
+            }
+            
             // Safety check - don't draw if no drawable
             if (currentDrawable == null) {
                 Log.w("WallE", "drawFrame called but currentDrawable is null, skipping")
@@ -840,12 +857,13 @@ class MyWallpaperService : WallpaperService() {
                 finalBitmap
             } catch (e: Exception) {
                 Log.e("WallE", "Error applying blur with RenderScript", e)
-                // Return original bitmap with just darkening if blur fails
-                val canvas = android.graphics.Canvas(bitmap)
+                // Return a copy of the bitmap with just darkening if blur fails (don't modify original)
+                val fallbackBitmap = bitmap.copy(Bitmap.Config.ARGB_8888, true)
+                val canvas = android.graphics.Canvas(fallbackBitmap)
                 val darkenPaint = android.graphics.Paint()
                 darkenPaint.color = android.graphics.Color.argb(77, 0, 0, 0)
-                canvas.drawRect(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat(), darkenPaint)
-                bitmap
+                canvas.drawRect(0f, 0f, fallbackBitmap.width.toFloat(), fallbackBitmap.height.toFloat(), darkenPaint)
+                fallbackBitmap
             }
         }
 
@@ -879,6 +897,11 @@ class MyWallpaperService : WallpaperService() {
             val newDrawable = loadDrawableFromUri(nextImageUri)
             if (newDrawable != null) {
                 startTransition(newDrawable, nextImageUri)
+                
+                // Save the last switch timestamp for double-tap skip
+                settingsPrefs.edit()
+                    .putLong("last_switch_time", System.currentTimeMillis())
+                    .apply()
             }
             
             // Restart the timer from now (fresh countdown)
@@ -948,6 +971,12 @@ class MyWallpaperService : WallpaperService() {
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
             super.onSurfaceDestroyed(holder)
+            
+            // Mark surface as invalid first to prevent any new draws
+            isSurfaceValid = false
+            
+            // Cancel all pending handler callbacks to prevent drawing on destroyed surface
+            handler.removeCallbacksAndMessages(null)
             
             // Unregister screen state receiver (per-engine)
             try {

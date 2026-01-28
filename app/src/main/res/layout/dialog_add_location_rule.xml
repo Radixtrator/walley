@@ -41,46 +41,22 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="16dp"
-        android:text="Select Location" />
+        android:text="Select Location on Map" />
 
     <TextView
         android:id="@+id/selected_location_text_view"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
+        android:textColor="?attr/colorPrimary"
         android:visibility="gone" />
-
-    <TextView
-        android:id="@+id/radius_label"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="16dp"
-        android:text="Trigger Radius"
-        android:textStyle="bold" />
-
-    <TextView
-        android:id="@+id/radius_value"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:text="100 meters"
-        android:textColor="?attr/colorPrimary" />
-
-    <com.google.android.material.slider.Slider
-        android:id="@+id/radius_slider"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:valueFrom="50"
-        android:valueTo="5000"
-        android:value="100"
-        android:stepSize="50" />
 
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:text="Select albums to activate at this location:"
         android:textStyle="bold"
-        android:layout_marginTop="8dp" />
+        android:layout_marginTop="16dp" />
 
     <ListView
         android:id="@+id/album_list_view"
