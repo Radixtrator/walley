@@ -13,5 +13,11 @@
         android:title="Restore"
         android:icon="@android:drawable/ic_menu_revert"
         app:showAsAction="never" />
+    
+    <item
+        android:id="@+id/action_about"
+        android:title="About"
+        android:icon="@android:drawable/ic_menu_info_details"
+        app:showAsAction="never" />
         
 </menu>

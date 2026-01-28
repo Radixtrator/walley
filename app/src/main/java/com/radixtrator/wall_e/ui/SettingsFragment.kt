@@ -23,8 +23,11 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
+import androidx.core.view.MenuHost
+import androidx.core.view.MenuProvider
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
+import androidx.lifecycle.Lifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.bumptech.glide.Glide
 import com.radixtrator.wall_e.BackupManager
@@ -109,11 +112,6 @@ class SettingsFragment : Fragment(),
         }
     }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        setHasOptionsMenu(true)
-    }
-
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?,
         savedInstanceState: Bundle?
@@ -122,36 +120,11 @@ class SettingsFragment : Fragment(),
         return binding.root
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onCreateOptionsMenu(menu: Menu, inflater: MenuInflater) {
-        inflater.inflate(R.menu.menu_settings, menu)
-        super.onCreateOptionsMenu(menu, inflater)
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        return when (item.itemId) {
-            R.id.action_backup -> {
-                performBackup()
-                true
-            }
-            R.id.action_restore -> {
-                AlertDialog.Builder(requireContext())
-                    .setTitle("Restore Backup")
-                    .setMessage("This will replace all your current albums, rules, and settings with the backup. Continue?")
-                    .setPositiveButton("Restore") { _, _ ->
-                        restoreFilePicker.launch("application/json")
-                    }
-                    .setNegativeButton("Cancel", null)
-                    .show()
-                true
-            }
-            else -> super.onOptionsItemSelected(item)
-        }
-    }
-
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        
+        // Setup menu using MenuProvider (replaces deprecated setHasOptionsMenu)
+        setupMenu()
 
         // Set up wallpaper warning banner
         binding.setWallpaperButton.setOnClickListener {
@@ -296,6 +269,40 @@ class SettingsFragment : Fragment(),
         }
     }
     
+    private fun setupMenu() {
+        val menuHost: MenuHost = requireActivity()
+        menuHost.addMenuProvider(object : MenuProvider {
+            override fun onCreateMenu(menu: Menu, menuInflater: MenuInflater) {
+                menuInflater.inflate(R.menu.menu_settings, menu)
+            }
+
+            override fun onMenuItemSelected(menuItem: MenuItem): Boolean {
+                return when (menuItem.itemId) {
+                    R.id.action_backup -> {
+                        performBackup()
+                        true
+                    }
+                    R.id.action_restore -> {
+                        AlertDialog.Builder(requireContext())
+                            .setTitle("Restore Backup")
+                            .setMessage("This will replace all your current albums, rules, and settings with the backup. Continue?")
+                            .setPositiveButton("Restore") { _, _ ->
+                                restoreFilePicker.launch("application/json")
+                            }
+                            .setNegativeButton("Cancel", null)
+                            .show()
+                        true
+                    }
+                    R.id.action_about -> {
+                        startActivity(Intent(requireContext(), com.radixtrator.wall_e.AboutActivity::class.java))
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }, viewLifecycleOwner, Lifecycle.State.RESUMED)
+    }
+    
     private fun setupCollapsibleRulesSection() {
         var isExpanded = false
         
@@ -433,7 +440,7 @@ class SettingsFragment : Fragment(),
             // Load thumbnail
             Glide.with(this)
                 .load(Uri.parse(currentWallpaperUri))
-                .thumbnail(0.1f)
+                .override(150, 150)
                 .centerCrop()
                 .into(binding.currentWallpaperThumbnail)
             
