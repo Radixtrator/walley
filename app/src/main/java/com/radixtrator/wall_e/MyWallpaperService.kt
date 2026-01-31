@@ -37,6 +37,7 @@ class MyWallpaperService : WallpaperService() {
 
     companion object {
         const val ACTION_UPDATE_WALLPAPER = "com.radixtrator.wall_e.UPDATE_WALLPAPER"
+        const val ACTION_ALBUMS_CHANGED = "com.radixtrator.wall_e.ALBUMS_CHANGED"
         
         // Shared state across all engines (for foldable devices with multiple screens)
         private var sharedCurrentImageUri: String? = null
@@ -48,6 +49,18 @@ class MyWallpaperService : WallpaperService() {
         // Global broadcast receiver to handle alarms even when engines are sleeping
         private var globalReceiver: BroadcastReceiver? = null
         private var isGlobalReceiverRegistered = false
+        
+        /**
+         * Helper to notify the WallpaperService that albums have changed.
+         * Call this from TimeRuleWorker, LocationRuleService, GeofenceBroadcastReceiver, etc.
+         */
+        fun notifyAlbumsChanged(context: Context) {
+            val intent = Intent(ACTION_ALBUMS_CHANGED).apply {
+                setPackage(context.packageName)
+            }
+            context.sendBroadcast(intent)
+            Log.d("WallE", "Sent ALBUMS_CHANGED broadcast")
+        }
     }
 
     override fun onCreateEngine(): Engine {
@@ -189,8 +202,10 @@ class MyWallpaperService : WallpaperService() {
         private val albumPrefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == "albums") {
                 // Albums changed (added, deleted, or slideshow toggled), reload images
+                Log.d("WallE", "albumPrefsListener: albums changed, reloading...")
                 pendingIntent?.let { alarmManager.cancel(it) }
                 loadSlideshowImages()
+                
                 if (slideshowImages.isNotEmpty()) {
                     currentImageIndex = 0
                     
@@ -211,6 +226,9 @@ class MyWallpaperService : WallpaperService() {
                         Log.e("WallE", "Failed to load initial drawable, keeping current")
                     }
                     scheduleNextUpdate()
+                    Log.d("WallE", "albumPrefsListener: ${slideshowImages.size} images, timer rescheduled")
+                } else {
+                    Log.w("WallE", "albumPrefsListener: No images after reload - slideshow paused")
                 }
             }
         }
@@ -277,13 +295,73 @@ class MyWallpaperService : WallpaperService() {
                 // Restart the timer after wallpaper change animation is complete
                 scheduleNextUpdate()
             } else {
-                Log.w("WallE", "executeScheduledUpdate: No images in slideshow")
+                Log.w("WallE", "executeScheduledUpdate: No images in slideshow, reloading...")
+                // Try reloading the slideshow images - they might have been cleared temporarily
+                loadSlideshowImages()
+                if (slideshowImages.isNotEmpty()) {
+                    Log.d("WallE", "executeScheduledUpdate: Found ${slideshowImages.size} images after reload")
+                    // Schedule next update to try again
+                    scheduleNextUpdate()
+                } else {
+                    Log.w("WallE", "executeScheduledUpdate: Still no images after reload")
+                }
+            }
+        }
+        
+        /**
+         * Called when albums are changed by a rule (time rule or location rule).
+         * Reloads the slideshow images and switches to the first image of the new album set.
+         */
+        fun reloadAlbumsFromRule() {
+            Log.d("WallE", "reloadAlbumsFromRule called")
+            AppLogger.i("Reloading albums from rule trigger")
+            
+            // Cancel current alarm
+            pendingIntent?.let { alarmManager.cancel(it) }
+            
+            // Reload the slideshow images from the updated albums
+            loadSlideshowImages()
+            
+            if (slideshowImages.isNotEmpty()) {
+                Log.d("WallE", "Rule triggered: ${slideshowImages.size} images in new slideshow")
+                currentImageIndex = 0
+                
+                // Reset shuffled queue for random mode
+                if (randomOrder) {
+                    shuffledQueue.clear()
+                    shuffledQueue.addAll(slideshowImages)
+                    shuffledQueue.shuffle()
+                } else {
+                    shuffledQueue.clear()
+                }
+                
+                // Load and display the first image from the new album set
+                val firstImageUri = getNextImage()
+                val newDrawable = loadDrawableFromUri(firstImageUri)
+                
+                if (newDrawable != null) {
+                    sharedCurrentImageUri = firstImageUri
+                    startTransition(newDrawable, firstImageUri)
+                    Log.d("WallE", "Rule applied: switched to $firstImageUri")
+                    AppLogger.i("Rule applied: switched to new album")
+                } else {
+                    Log.e("WallE", "Failed to load first image from rule: $firstImageUri")
+                    AppLogger.e("Failed to load image after rule trigger")
+                }
+                
+                // Restart the slideshow timer
+                scheduleNextUpdate()
+            } else {
+                Log.w("WallE", "reloadAlbumsFromRule: No images after rule trigger")
+                AppLogger.w("Rule triggered but no images in slideshow")
             }
         }
         
         private fun scheduleNextUpdate() {
             // Cancel any existing alarm
             pendingIntent?.let { alarmManager.cancel(it) }
+            
+            Log.d("WallE", "scheduleNextUpdate: slideshowImages.size=${slideshowImages.size}, interval=${slideshowInterval}ms")
             
             // Always schedule a fresh alarm if we have images
             if (slideshowImages.isNotEmpty()) {
@@ -328,6 +406,8 @@ class MyWallpaperService : WallpaperService() {
                     Log.w("WallE", "Exact alarm permission not granted, using inexact alarm in ${slideshowInterval}ms")
                     AppLogger.w("Using inexact alarm (permission not granted) - may be delayed")
                 }
+            } else {
+                Log.w("WallE", "scheduleNextUpdate: No images in slideshow, timer NOT scheduled")
             }
         }
         
@@ -437,11 +517,20 @@ class MyWallpaperService : WallpaperService() {
                 if (globalReceiver == null) {
                     globalReceiver = object : BroadcastReceiver() {
                         override fun onReceive(context: Context?, intent: Intent?) {
-                            if (intent?.action == ACTION_UPDATE_WALLPAPER) {
-                                Log.d("WallE", "Global receiver: AlarmManager triggered wallpaper update")
-                                // Trigger update on any active engine
-                                synchronized(engines) {
-                                    engines.firstOrNull()?.executeScheduledUpdate()
+                            when (intent?.action) {
+                                ACTION_UPDATE_WALLPAPER -> {
+                                    Log.d("WallE", "Global receiver: AlarmManager triggered wallpaper update")
+                                    // Trigger update on any active engine
+                                    synchronized(engines) {
+                                        engines.firstOrNull()?.executeScheduledUpdate()
+                                    }
+                                }
+                                ACTION_ALBUMS_CHANGED -> {
+                                    Log.d("WallE", "Global receiver: Albums changed (rule triggered)")
+                                    // Reload albums and restart slideshow on any active engine
+                                    synchronized(engines) {
+                                        engines.firstOrNull()?.reloadAlbumsFromRule()
+                                    }
                                 }
                             }
                         }
@@ -449,10 +538,13 @@ class MyWallpaperService : WallpaperService() {
                 }
                 
                 if (!isGlobalReceiverRegistered) {
-                    val updateFilter = IntentFilter(ACTION_UPDATE_WALLPAPER)
+                    val updateFilter = IntentFilter().apply {
+                        addAction(ACTION_UPDATE_WALLPAPER)
+                        addAction(ACTION_ALBUMS_CHANGED)
+                    }
                     applicationContext.registerReceiver(globalReceiver, updateFilter, Context.RECEIVER_NOT_EXPORTED)
                     isGlobalReceiverRegistered = true
-                    Log.d("WallE", "Global receiver registered")
+                    Log.d("WallE", "Global receiver registered for UPDATE_WALLPAPER and ALBUMS_CHANGED")
                 }
             }
             

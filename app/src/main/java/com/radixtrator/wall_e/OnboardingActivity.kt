@@ -10,13 +10,13 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
-import com.google.android.material.tabs.TabLayoutMediator
 import com.radixtrator.wall_e.databinding.ActivityOnboardingBinding
 
 class OnboardingActivity : AppCompatActivity() {
@@ -87,17 +87,62 @@ class OnboardingActivity : AppCompatActivity() {
         val adapter = OnboardingAdapter(pages)
         binding.onboardingPager.adapter = adapter
         
-        // Use TabLayoutMediator to connect TabLayout with ViewPager2
-        TabLayoutMediator(binding.tabIndicator, binding.onboardingPager) { _, _ -> 
-            // No text needed for dot indicators
-        }.attach()
+        // Create dot indicators
+        setupDotIndicators()
+        updateDotIndicators(0)
         
-        // Update button text based on page
+        // Update button text and dots based on page
         binding.onboardingPager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
             override fun onPageSelected(position: Int) {
                 binding.nextButton.text = if (position == pages.lastIndex) "Get Started" else "Next"
+                updateDotIndicators(position)
             }
         })
+    }
+    
+    private fun setupDotIndicators() {
+        val dotsContainer = binding.dotsIndicator
+        dotsContainer.removeAllViews()
+        
+        val size = (10 * resources.displayMetrics.density).toInt()
+        val margin = (6 * resources.displayMetrics.density).toInt()
+        
+        for (i in pages.indices) {
+            val dot = View(this).apply {
+                layoutParams = LinearLayout.LayoutParams(size, size).apply {
+                    setMargins(margin, 0, margin, 0)
+                }
+                
+                // Use a GradientDrawable to create a circle - this is a standard Android class
+                val circleDrawable = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(
+                        if (i == 0) getThemeColor(com.google.android.material.R.attr.colorPrimary)
+                        else getThemeColor(com.google.android.material.R.attr.colorOutline)
+                    )
+                }
+                background = circleDrawable
+            }
+            dotsContainer.addView(dot)
+        }
+    }
+    
+    private fun updateDotIndicators(selectedPosition: Int) {
+        val dotsContainer = binding.dotsIndicator
+        val activeColor = getThemeColor(com.google.android.material.R.attr.colorPrimary)
+        val inactiveColor = getThemeColor(com.google.android.material.R.attr.colorOutline)
+        
+        for (i in 0 until dotsContainer.childCount) {
+            val dot = dotsContainer.getChildAt(i)
+            val drawable = dot.background as? android.graphics.drawable.GradientDrawable
+            drawable?.setColor(if (i == selectedPosition) activeColor else inactiveColor)
+        }
+    }
+    
+    private fun getThemeColor(attr: Int): Int {
+        val typedValue = android.util.TypedValue()
+        theme.resolveAttribute(attr, typedValue, true)
+        return typedValue.data
     }
     
     private fun setupButtons() {

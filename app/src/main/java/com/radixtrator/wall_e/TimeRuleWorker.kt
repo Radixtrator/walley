@@ -103,6 +103,9 @@ class TimeRuleWorker(
         val updatedJson = gson.toJson(updatedAlbums)
         albumsPrefs.edit().putString("albums", updatedJson).apply()
         
+        // Notify the WallpaperService to reload albums
+        MyWallpaperService.notifyAlbumsChanged(applicationContext)
+        
         Log.d(TAG, "Activated ${rule.albumIds.size} albums for rule '${rule.ruleName}'")
     }
 

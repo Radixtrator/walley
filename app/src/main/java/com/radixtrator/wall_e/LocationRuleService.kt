@@ -152,6 +152,9 @@ class LocationRuleService : Service() {
         val updatedJson = gson.toJson(updatedAlbums)
         albumsPrefs.edit().putString("albums", updatedJson).apply()
         
+        // Notify the WallpaperService to reload albums
+        MyWallpaperService.notifyAlbumsChanged(this)
+        
         // Update notification
         val activatedCount = rule.albumIds.size
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)

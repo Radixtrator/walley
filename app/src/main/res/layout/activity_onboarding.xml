@@ -19,17 +19,13 @@
         android:padding="24dp"
         app:layout_constraintBottom_toBottomOf="parent">
 
-        <!-- Material TabLayout dots indicator -->
-        <com.google.android.material.tabs.TabLayout
-            android:id="@+id/tab_indicator"
+        <!-- Simple dots indicator using a horizontal LinearLayout -->
+        <LinearLayout
+            android:id="@+id/dots_indicator"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
-            app:tabIndicator="@null"
-            app:tabGravity="center"
-            app:tabRippleColor="@android:color/transparent"
-            app:tabMinWidth="16dp"
-            style="@style/Widget.Material3.TabLayout" />
+            android:orientation="horizontal" />
 
         <!-- Buttons -->
         <LinearLayout

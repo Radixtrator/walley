@@ -95,6 +95,9 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
         val updatedJson = gson.toJson(updatedAlbums)
         albumsPrefs.edit().putString("albums", updatedJson).apply()
         
+        // Notify the WallpaperService to reload albums
+        MyWallpaperService.notifyAlbumsChanged(context)
+        
         Log.d(TAG, "Activated ${rule.albumIds.size} albums for rule '${rule.locationName}'")
     }
 
