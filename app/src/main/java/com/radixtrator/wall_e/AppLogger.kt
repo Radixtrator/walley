@@ -40,7 +40,8 @@ object AppLogger {
     }
     
     fun d(message: String) {
-        log("D", message)
+        // Debug logs only go to logcat, not to file (to reduce spam)
+        Log.d(TAG, message)
     }
     
     fun i(message: String) {
@@ -59,9 +60,8 @@ object AppLogger {
         val timestamp = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US).format(Date())
         val logMessage = "[$timestamp] $level/$TAG: $message"
         
-        // Log to logcat
+        // Log to logcat (skip D level as it's handled separately)
         when (level) {
-            "D" -> Log.d(TAG, message)
             "I" -> Log.i(TAG, message)
             "W" -> Log.w(TAG, message)
             "E" -> if (throwable != null) Log.e(TAG, message, throwable) else Log.e(TAG, message)

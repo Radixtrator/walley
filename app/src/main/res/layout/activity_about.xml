@@ -181,10 +181,19 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:layout_marginBottom="32dp"
                 android:text="Made with ❤️"
                 android:textSize="14sp"
                 android:textColor="?android:attr/textColorSecondary" />
+
+            <!-- Debug Logs Button -->
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/viewLogsButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="32dp"
+                android:layout_marginBottom="32dp"
+                android:text="View Debug Logs"
+                style="@style/Widget.Material3.Button.OutlinedButton" />
 
         </LinearLayout>
 

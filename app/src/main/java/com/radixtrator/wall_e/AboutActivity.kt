@@ -46,5 +46,10 @@ class AboutActivity : AppCompatActivity() {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Radixtrator/Wall-E"))
             startActivity(intent)
         }
+        
+        // View debug logs
+        binding.viewLogsButton.setOnClickListener {
+            startActivity(Intent(this, LogViewerActivity::class.java))
+        }
     }
 }

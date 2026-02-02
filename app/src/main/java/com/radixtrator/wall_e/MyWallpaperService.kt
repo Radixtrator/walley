@@ -1,9 +1,6 @@
 package com.radixtrator.wall_e
 
-import android.animation.ValueAnimator
-import android.app.AlarmManager
 import android.app.KeyguardManager
-import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -12,7 +9,6 @@ import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
-import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
@@ -21,13 +17,11 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
-import android.os.SystemClock
 import android.service.wallpaper.WallpaperService
 import android.util.Log
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.SurfaceHolder
-import android.view.animation.AccelerateDecelerateInterpolator
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.radixtrator.wall_e.data.Album
@@ -43,10 +37,10 @@ class MyWallpaperService : WallpaperService() {
         private var sharedCurrentImageUri: String? = null
         private val engines = mutableListOf<MyWallpaperEngine>()
         
-        // Keep handler for UI updates and short delays, but use AlarmManager for main timer
+        // Keep handler for UI updates and short delays, but use Foreground Service for main timer
         private val sharedHandler = Handler(Looper.getMainLooper())
         
-        // Global broadcast receiver to handle alarms even when engines are sleeping
+        // Global broadcast receiver to handle timer triggers even when engines are sleeping
         private var globalReceiver: BroadcastReceiver? = null
         private var isGlobalReceiverRegistered = false
         
@@ -83,8 +77,6 @@ class MyWallpaperService : WallpaperService() {
         private var blurStrength = 25f
         private lateinit var settingsPrefs: SharedPreferences
         private lateinit var albumPrefs: SharedPreferences
-        private lateinit var alarmManager: AlarmManager
-        private var pendingIntent: PendingIntent? = null
         private var isKeyguardGoingAway = false // Track when unlocking
         private var drawRetryCount = 0 // Track canvas lock retry attempts
         private val maxDrawRetries = 5 // Maximum retry attempts for canvas lock
@@ -170,20 +162,14 @@ class MyWallpaperService : WallpaperService() {
         
         private val settingsPrefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             when (key) {
-                "interval_value", "interval_unit", "random_order", "double_tap_enabled", "blur_lockscreen", "blur_strength" -> {
-                    // Settings changed, reload and restart slideshow
-                    pendingIntent?.let { alarmManager.cancel(it) }
+                "interval_value", "interval_unit" -> {
+                    // Timer interval changed - restart the timer with new interval
+                    AppLogger.i("Settings: interval changed, restarting timer")
+                    WallpaperTimerService.restart(applicationContext)
                     loadSettings()
-                    
-                    // Clear cached blur if strength changed
-                    if (key == "blur_strength" || key == "blur_lockscreen") {
-                        cachedBlurredBitmap?.recycle()
-                        cachedBlurredBitmap = null
-                    }
-                    
-                    // Redraw to apply blur changes
-                    drawFrame()
-                    
+                }
+                "random_order" -> {
+                    loadSettings()
                     // Reset shuffled queue when random order changes
                     if (randomOrder && slideshowImages.isNotEmpty()) {
                         shuffledQueue.clear()
@@ -193,8 +179,16 @@ class MyWallpaperService : WallpaperService() {
                         shuffledQueue.clear()
                         currentImageIndex = 0
                     }
-                    
-                    scheduleNextUpdate()
+                }
+                "double_tap_enabled" -> {
+                    loadSettings()
+                }
+                "blur_lockscreen", "blur_strength" -> {
+                    loadSettings()
+                    // Clear cached blur if strength changed
+                    cachedBlurredBitmap?.recycle()
+                    cachedBlurredBitmap = null
+                    drawFrame()
                 }
             }
         }
@@ -202,8 +196,7 @@ class MyWallpaperService : WallpaperService() {
         private val albumPrefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == "albums") {
                 // Albums changed (added, deleted, or slideshow toggled), reload images
-                Log.d("WallE", "albumPrefsListener: albums changed, reloading...")
-                pendingIntent?.let { alarmManager.cancel(it) }
+                AppLogger.i("Albums changed, reloading slideshow images")
                 loadSlideshowImages()
                 
                 if (slideshowImages.isNotEmpty()) {
@@ -222,13 +215,15 @@ class MyWallpaperService : WallpaperService() {
                     if (newDrawable != null) {
                         currentDrawable = newDrawable
                         drawFrame()
-                    } else {
-                        Log.e("WallE", "Failed to load initial drawable, keeping current")
                     }
-                    scheduleNextUpdate()
-                    Log.d("WallE", "albumPrefsListener: ${slideshowImages.size} images, timer rescheduled")
+                    
+                    // Start timer if not running (don't restart if already running)
+                    WallpaperTimerService.start(applicationContext)
+                    AppLogger.i("Albums reloaded: ${slideshowImages.size} images")
                 } else {
-                    Log.w("WallE", "albumPrefsListener: No images after reload - slideshow paused")
+                    // No images - stop the timer
+                    WallpaperTimerService.stop(applicationContext)
+                    AppLogger.w("No images after album reload - timer stopped")
                 }
             }
         }
@@ -313,17 +308,13 @@ class MyWallpaperService : WallpaperService() {
          * Reloads the slideshow images and switches to the first image of the new album set.
          */
         fun reloadAlbumsFromRule() {
-            Log.d("WallE", "reloadAlbumsFromRule called")
             AppLogger.i("Reloading albums from rule trigger")
-            
-            // Cancel current alarm
-            pendingIntent?.let { alarmManager.cancel(it) }
             
             // Reload the slideshow images from the updated albums
             loadSlideshowImages()
             
             if (slideshowImages.isNotEmpty()) {
-                Log.d("WallE", "Rule triggered: ${slideshowImages.size} images in new slideshow")
+                AppLogger.i("Rule triggered: ${slideshowImages.size} images in new slideshow")
                 currentImageIndex = 0
                 
                 // Reset shuffled queue for random mode
@@ -342,72 +333,37 @@ class MyWallpaperService : WallpaperService() {
                 if (newDrawable != null) {
                     sharedCurrentImageUri = firstImageUri
                     startTransition(newDrawable, firstImageUri)
-                    Log.d("WallE", "Rule applied: switched to $firstImageUri")
                     AppLogger.i("Rule applied: switched to new album")
                 } else {
-                    Log.e("WallE", "Failed to load first image from rule: $firstImageUri")
                     AppLogger.e("Failed to load image after rule trigger")
                 }
                 
-                // Restart the slideshow timer
-                scheduleNextUpdate()
+                // Restart the slideshow timer with fresh countdown
+                WallpaperTimerService.restart(applicationContext)
             } else {
-                Log.w("WallE", "reloadAlbumsFromRule: No images after rule trigger")
                 AppLogger.w("Rule triggered but no images in slideshow")
             }
         }
         
         private fun scheduleNextUpdate() {
-            // Cancel any existing alarm
-            pendingIntent?.let { alarmManager.cancel(it) }
+            // The timer service handles deduplication internally with isServiceRunning flag
+            // So we don't need to check which engine is "primary" - just let all engines call it
             
-            Log.d("WallE", "scheduleNextUpdate: slideshowImages.size=${slideshowImages.size}, interval=${slideshowInterval}ms")
+            Log.d("WallE", "scheduleNextUpdate: slideshowImages.size=${slideshowImages.size}, interval=${slideshowInterval}ms (${slideshowInterval/1000/60} min)")
+            AppLogger.i("scheduleNextUpdate: images=${slideshowImages.size}, interval=${slideshowInterval/1000/60}min")
             
-            // Always schedule a fresh alarm if we have images
-            if (slideshowImages.isNotEmpty()) {
-                // Create intent for the global broadcast receiver
-                val intent = Intent(ACTION_UPDATE_WALLPAPER).apply {
-                    setPackage(applicationContext.packageName)
-                }
-                
-                pendingIntent = PendingIntent.getBroadcast(
-                    applicationContext,
-                    0,
-                    intent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-                
-                // Schedule alarm using elapsed realtime (continues counting during sleep)
-                val triggerTime = SystemClock.elapsedRealtime() + slideshowInterval
-                
-                // Check if we can use exact alarms (Android 12+ requires permission)
-                val canScheduleExact = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    alarmManager.canScheduleExactAlarms()
+            try {
+                // Use Foreground Service for reliable timing
+                if (slideshowImages.isNotEmpty()) {
+                    WallpaperTimerService.start(applicationContext)
                 } else {
-                    true
+                    Log.w("WallE", "scheduleNextUpdate: No images in slideshow, timer NOT scheduled")
+                    AppLogger.w("scheduleNextUpdate: No images, stopping timer")
+                    WallpaperTimerService.stop(applicationContext)
                 }
-                
-                if (canScheduleExact) {
-                    // Use setExactAndAllowWhileIdle for battery-efficient exact timing
-                    alarmManager.setExactAndAllowWhileIdle(
-                        AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                        triggerTime,
-                        pendingIntent!!
-                    )
-                    Log.d("WallE", "Scheduled EXACT alarm in ${slideshowInterval}ms (${slideshowInterval/1000}s)")
-                    AppLogger.i("Scheduled exact alarm in ${slideshowInterval/1000}s")
-                } else {
-                    // Fall back to inexact alarm if permission not granted
-                    alarmManager.setAndAllowWhileIdle(
-                        AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                        triggerTime,
-                        pendingIntent!!
-                    )
-                    Log.w("WallE", "Exact alarm permission not granted, using inexact alarm in ${slideshowInterval}ms")
-                    AppLogger.w("Using inexact alarm (permission not granted) - may be delayed")
-                }
-            } else {
-                Log.w("WallE", "scheduleNextUpdate: No images in slideshow, timer NOT scheduled")
+            } catch (e: Exception) {
+                Log.e("WallE", "Error in scheduleNextUpdate", e)
+                AppLogger.e("scheduleNextUpdate ERROR: ${e.message}")
             }
         }
         
@@ -509,9 +465,6 @@ class MyWallpaperService : WallpaperService() {
                 engines.add(this)
             }
             
-            // Initialize AlarmManager
-            alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            
             // Register global receiver only once (shared across all engines)
             synchronized(MyWallpaperService::class.java) {
                 if (globalReceiver == null) {
@@ -519,7 +472,7 @@ class MyWallpaperService : WallpaperService() {
                         override fun onReceive(context: Context?, intent: Intent?) {
                             when (intent?.action) {
                                 ACTION_UPDATE_WALLPAPER -> {
-                                    Log.d("WallE", "Global receiver: AlarmManager triggered wallpaper update")
+                                    Log.d("WallE", "Global receiver: WorkManager triggered wallpaper update")
                                     // Trigger update on any active engine
                                     synchronized(engines) {
                                         engines.firstOrNull()?.executeScheduledUpdate()
@@ -864,25 +817,12 @@ class MyWallpaperService : WallpaperService() {
                         // This should blur on both AOD (not interactive) and lock screen (interactive but locked)
                         val shouldBlur = blurLockscreen && (effectiveKeyguardLocked || !isInteractive)
                         
-                        Log.d("WallE", "=== BLUR STATE ===")
-                        Log.d("WallE", "blurSetting=$blurLockscreen")
-                        Log.d("WallE", "isKeyguardLocked=$isKeyguardLocked")
-                        Log.d("WallE", "isKeyguardGoingAway=$isKeyguardGoingAway")
-                        Log.d("WallE", "effectiveKeyguardLocked=$effectiveKeyguardLocked")
-                        Log.d("WallE", "isDeviceSecure=$isDeviceSecure")
-                        Log.d("WallE", "isInteractive=$isInteractive")
-                        Log.d("WallE", "shouldBlur=$shouldBlur")
-                        Log.d("WallE", "cachedBlur exists=${cachedBlurredBitmap != null}")
-                        Log.d("WallE", "==================")
-                        
                         if (shouldBlur && currentDrawable is BitmapDrawable) {
                             // Apply blur effect - use cached version if available
-                            Log.d("WallE", "Applying blur with strength=$blurStrength...")
                             val sourceBitmap = (currentDrawable as BitmapDrawable).bitmap
                             
                             // Check if source bitmap is still valid
                             if (sourceBitmap == null || sourceBitmap.isRecycled) {
-                                Log.w("WallE", "Source bitmap is null or recycled, cannot blur - drawing unblurred")
                                 currentDrawable?.draw(canvas)
                             } else {
                                 // Also check if cached blur is still valid
@@ -894,7 +834,6 @@ class MyWallpaperService : WallpaperService() {
                                     val blurredDrawable = BitmapDrawable(resources, cachedBlurredBitmap)
                                     blurredDrawable.bounds = bounds
                                     blurredDrawable.draw(canvas)
-                                    Log.d("WallE", "Blur applied!")
                                 } else {
                                     // Fallback to unblurred if blur failed
                                     currentDrawable?.draw(canvas)
@@ -905,7 +844,6 @@ class MyWallpaperService : WallpaperService() {
                             if (cachedBlurredBitmap != null) {
                                 cachedBlurredBitmap?.recycle()
                                 cachedBlurredBitmap = null
-                                Log.d("WallE", "Cleared cached blur (unlocked)")
                             }
                             currentDrawable?.draw(canvas)
                         }
@@ -968,13 +906,21 @@ class MyWallpaperService : WallpaperService() {
         }
         
         private fun skipToNextWallpaper() {
-            if (slideshowImages.isEmpty()) return
+            Log.d("WallE", "skipToNextWallpaper: called (double-tap)")
             
-            // Cancel current alarm to reset timer
-            pendingIntent?.let { alarmManager.cancel(it) }
+            if (slideshowImages.isEmpty()) {
+                Log.w("WallE", "skipToNextWallpaper: No images to skip to")
+                return
+            }
+            
+            // Restart timer service to reset the countdown
+            WallpaperTimerService.restart(applicationContext)
+            Log.d("WallE", "skipToNextWallpaper: Restarted timer service")
             
             // Load and transition to next wallpaper
             val nextImageUri = getNextImage()
+            Log.d("WallE", "skipToNextWallpaper: Next image = $nextImageUri")
+            
             sharedCurrentImageUri = nextImageUri // Update shared state
             val newDrawable = loadDrawableFromUri(nextImageUri)
             if (newDrawable != null) {
@@ -984,10 +930,15 @@ class MyWallpaperService : WallpaperService() {
                 settingsPrefs.edit()
                     .putLong("last_switch_time", System.currentTimeMillis())
                     .apply()
+                Log.d("WallE", "skipToNextWallpaper: Transitioned successfully")
+            } else {
+                Log.e("WallE", "skipToNextWallpaper: Failed to load drawable")
             }
             
             // Restart the timer from now (fresh countdown)
+            Log.d("WallE", "skipToNextWallpaper: About to schedule next update")
             scheduleNextUpdate()
+            Log.d("WallE", "skipToNextWallpaper: Schedule complete")
         }
 
         override fun onCommand(action: String?, x: Int, y: Int, z: Int, extras: android.os.Bundle?, resultRequested: Boolean): android.os.Bundle? {
@@ -1071,10 +1022,11 @@ class MyWallpaperService : WallpaperService() {
             synchronized(engines) {
                 engines.remove(this)
                 
-                // Only cancel alarm and unregister global receiver if this was the LAST engine
+                // Only cancel timer and unregister global receiver if this was the LAST engine
                 if (engines.isEmpty()) {
-                    pendingIntent?.let { alarmManager.cancel(it) }
-                    pendingIntent = null
+                    // Note: We don't stop the timer service here because the wallpaper service
+                    // may be restarted and we want the scheduling to persist
+                    // WallpaperTimerService.stop(applicationContext)
                     
                     // Unregister global receiver
                     synchronized(MyWallpaperService::class.java) {
