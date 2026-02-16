@@ -23,8 +23,8 @@ class WallpaperSwitchWorker(
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         try {
-            Log.d(TAG, "WallpaperSwitchWorker triggered")
-            AppLogger.i("WorkManager triggered wallpaper switch")
+            Log.d(TAG, "WallpaperSwitchWorker triggered (Doze-safe backup)")
+            AppLogger.i("WorkManager backup tick — sending wallpaper switch broadcast")
             
             // Send broadcast to trigger wallpaper update
             val intent = Intent(MyWallpaperService.ACTION_UPDATE_WALLPAPER).apply {
@@ -32,7 +32,11 @@ class WallpaperSwitchWorker(
             }
             applicationContext.sendBroadcast(intent)
             
-            // Schedule the next update
+            // Ensure the foreground timer service is still running.
+            // If the system killed it, this brings it back.
+            WallpaperTimerService.start(applicationContext)
+            
+            // Schedule the next WorkManager backup tick
             scheduleNext(applicationContext)
             
             Result.success()

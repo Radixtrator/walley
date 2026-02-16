@@ -22,6 +22,7 @@ class WallpaperTimerService : Service() {
 
     private var timer: Timer? = null
     private var intervalMs = 5 * 60 * 1000L // Default 5 minutes
+    private var isTimerRunning = false
     
     override fun onCreate() {
         super.onCreate()
@@ -43,16 +44,30 @@ class WallpaperTimerService : Service() {
             when (intent?.action) {
                 ACTION_START -> {
                     loadIntervalFromPrefs()
-                    startTimer()
+                    if (!isTimerRunning) {
+                        startTimer()
+                    } else {
+                        Log.d(TAG, "Timer already running, ignoring START")
+                        AppLogger.i("TimerService: timer already running, skipping start")
+                    }
                 }
                 ACTION_STOP -> {
                     stopTimer()
+                    WallpaperSwitchWorker.cancel(applicationContext)
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 }
                 ACTION_RESTART -> {
                     loadIntervalFromPrefs()
                     restartTimer()
+                }
+                else -> {
+                    // Null intent: system restarted the service after killing it (START_STICKY).
+                    // Restart the timer with saved settings.
+                    Log.w(TAG, "onStartCommand with null action (system restart), restarting timer")
+                    AppLogger.w("TimerService: restarting after system kill")
+                    loadIntervalFromPrefs()
+                    startTimer()
                 }
             }
         } catch (e: Exception) {
@@ -98,9 +113,9 @@ class WallpaperTimerService : Service() {
             AppLogger.i("TimerService: starting foreground")
             startForeground(NOTIFICATION_ID, createNotification())
             
-            // Create timer on background thread
+            // Create timer on background thread (non-daemon so it survives in the foreground service)
             AppLogger.i("TimerService: creating timer with interval ${intervalMs}ms (${intervalMs/1000/60} min)")
-            timer = Timer("WallpaperTimer", true).apply {
+            timer = Timer("WallpaperTimer", false).apply {
                 scheduleAtFixedRate(object : TimerTask() {
                     override fun run() {
                         try {
@@ -119,18 +134,25 @@ class WallpaperTimerService : Service() {
                     }
                 }, intervalMs, intervalMs) // First tick after interval, then repeat
             }
+            isTimerRunning = true
+            
+            // Also schedule a WorkManager backup in case the foreground service is killed.
+            // WorkManager survives Doze mode and process death.
+            WallpaperSwitchWorker.scheduleNext(applicationContext)
             
             val nextTickTime = System.currentTimeMillis() + intervalMs
             AppLogger.i("TimerService: started, next tick at ${java.text.SimpleDateFormat("HH:mm:ss").format(java.util.Date(nextTickTime))}")
         } catch (e: Exception) {
             Log.e(TAG, "Error starting timer", e)
             AppLogger.e("TimerService startTimer ERROR: ${e.message}")
+            isTimerRunning = false
         }
     }
     
     private fun stopTimer() {
         timer?.cancel()
         timer = null
+        isTimerRunning = false
         Log.d(TAG, "Timer stopped")
     }
     
@@ -138,6 +160,7 @@ class WallpaperTimerService : Service() {
         stopTimer()
         startTimer()
         Log.d(TAG, "Timer restarted with interval ${intervalMs}ms")
+        AppLogger.i("TimerService: restarted with interval ${intervalMs/1000/60} min")
     }
     
     private fun createNotificationChannel() {

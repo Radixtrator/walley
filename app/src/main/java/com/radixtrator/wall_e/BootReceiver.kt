@@ -11,6 +11,16 @@ class BootReceiver : BroadcastReceiver() {
         Log.d("BootReceiver", "Received action: ${intent.action}")
         
         if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
+            // Restart the wallpaper timer service after boot
+            val settingsPrefs = context.getSharedPreferences("wallpaper_settings", Context.MODE_PRIVATE)
+            val albumPrefs = context.getSharedPreferences("album_prefs", Context.MODE_PRIVATE)
+            val hasAlbums = albumPrefs.getString("albums", null) != null
+            
+            if (hasAlbums) {
+                Log.d("BootReceiver", "Restarting wallpaper timer service after boot")
+                WallpaperTimerService.start(context)
+            }
+            
             // Check if there are any enabled location rules
             val sharedPrefs = context.getSharedPreferences("location_rules_prefs", Context.MODE_PRIVATE)
             val rulesJson = sharedPrefs.getString("location_rules", null)

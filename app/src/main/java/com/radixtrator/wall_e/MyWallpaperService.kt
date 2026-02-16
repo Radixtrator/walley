@@ -9,6 +9,8 @@ import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
@@ -82,6 +84,12 @@ class MyWallpaperService : WallpaperService() {
         private val maxDrawRetries = 5 // Maximum retry attempts for canvas lock
         private var isSurfaceValid = false // Track if surface is still valid
         
+        // Recovery backoff to prevent tight recovery loops when no valid images exist
+        private var lastRecoveryAttemptTime = 0L
+        private var recoveryFailCount = 0
+        private val maxRecoveryFailsBeforeCooldown = 3
+        private val recoveryCooldownMs = 10_000L // 10 seconds between recovery bursts
+        
         // Double tap detection using GestureDetector (lazy to ensure context is available)
         private val gestureDetector by lazy {
             GestureDetector(this@MyWallpaperService, object : GestureDetector.SimpleOnGestureListener() {
@@ -104,14 +112,19 @@ class MyWallpaperService : WallpaperService() {
                         isKeyguardGoingAway = false
                         Log.d("WallE", "Screen state changed: ${intent.action}, currentDrawable=${currentDrawable != null}")
                         
-                        // If drawable is null, try to recover it
+                        // If drawable is null, try to recover it (respecting cooldown)
                         if (currentDrawable == null) {
-                            Log.w("WallE", "Drawable is null on SCREEN_OFF, attempting to reload...")
-                            val currentUri = settingsPrefs.getString("current_wallpaper_uri", null)
-                            if (currentUri != null) {
-                                currentDrawable = loadDrawableFromUri(currentUri)
-                            } else if (sharedCurrentImageUri != null) {
-                                syncFromSharedState()
+                            val now = System.currentTimeMillis()
+                            if (recoveryFailCount < maxRecoveryFailsBeforeCooldown ||
+                                (now - lastRecoveryAttemptTime) >= recoveryCooldownMs) {
+                                Log.w("WallE", "Drawable is null on SCREEN_OFF, attempting to reload...")
+                                val currentUri = settingsPrefs.getString("current_wallpaper_uri", null)
+                                if (currentUri != null) {
+                                    currentDrawable = loadDrawableFromUri(currentUri)
+                                    if (currentDrawable != null) recoveryFailCount = 0
+                                } else if (sharedCurrentImageUri != null) {
+                                    syncFromSharedState()
+                                }
                             }
                         }
                         
@@ -128,14 +141,19 @@ class MyWallpaperService : WallpaperService() {
                         // Screen on - don't reset flag yet, wait for unlock confirmation
                         Log.d("WallE", "Screen state changed: ${intent.action}, currentDrawable=${currentDrawable != null}")
                         
-                        // If drawable is null, try to recover it
+                        // If drawable is null, try to recover it (respecting cooldown)
                         if (currentDrawable == null) {
-                            Log.w("WallE", "Drawable is null on SCREEN_ON, attempting to reload...")
-                            val currentUri = settingsPrefs.getString("current_wallpaper_uri", null)
-                            if (currentUri != null) {
-                                currentDrawable = loadDrawableFromUri(currentUri)
-                            } else if (sharedCurrentImageUri != null) {
-                                syncFromSharedState()
+                            val now = System.currentTimeMillis()
+                            if (recoveryFailCount < maxRecoveryFailsBeforeCooldown ||
+                                (now - lastRecoveryAttemptTime) >= recoveryCooldownMs) {
+                                Log.w("WallE", "Drawable is null on SCREEN_ON, attempting to reload...")
+                                val currentUri = settingsPrefs.getString("current_wallpaper_uri", null)
+                                if (currentUri != null) {
+                                    currentDrawable = loadDrawableFromUri(currentUri)
+                                    if (currentDrawable != null) recoveryFailCount = 0
+                                } else if (sharedCurrentImageUri != null) {
+                                    syncFromSharedState()
+                                }
                             }
                         }
                         
@@ -198,6 +216,9 @@ class MyWallpaperService : WallpaperService() {
                 // Albums changed (added, deleted, or slideshow toggled), reload images
                 AppLogger.i("Albums changed, reloading slideshow images")
                 loadSlideshowImages()
+                
+                // Reset recovery cooldown since album data changed
+                recoveryFailCount = 0
                 
                 if (slideshowImages.isNotEmpty()) {
                     currentImageIndex = 0
@@ -287,8 +308,9 @@ class MyWallpaperService : WallpaperService() {
                     AppLogger.w("Failed to load new wallpaper after $maxAttempts attempts")
                 }
                 
-                // Restart the timer after wallpaper change animation is complete
-                scheduleNextUpdate()
+                // No need to call scheduleNextUpdate() here — the timer service's
+                // scheduleAtFixedRate already handles repeating ticks. Calling start()
+                // again would cancel the running timer and reset it unnecessarily.
             } else {
                 Log.w("WallE", "executeScheduledUpdate: No images in slideshow, reloading...")
                 // Try reloading the slideshow images - they might have been cleared temporarily
@@ -693,6 +715,32 @@ class MyWallpaperService : WallpaperService() {
             return inSampleSize
         }
 
+        /**
+         * Draw a solid dark background as fallback when no wallpaper image is available.
+         * This prevents a black screen with no content and avoids spamming recovery.
+         */
+        private fun drawFallbackBackground() {
+            if (!isSurfaceValid) return
+            val holder = surfaceHolder
+            var canvas: Canvas? = null
+            try {
+                canvas = holder.lockCanvas()
+                if (canvas != null) {
+                    canvas.drawColor(Color.parseColor("#1C1B1F")) // Material You dark surface
+                }
+            } catch (e: Exception) {
+                Log.e("WallE", "drawFallbackBackground error", e)
+            } finally {
+                if (canvas != null) {
+                    try {
+                        holder.unlockCanvasAndPost(canvas)
+                    } catch (e: Exception) {
+                        Log.e("WallE", "drawFallbackBackground unlock error", e)
+                    }
+                }
+            }
+        }
+
         private fun calculateCenterCropBounds(drawable: Drawable, canvasWidth: Int, canvasHeight: Int): Rect {
             val drawableWidth = drawable.intrinsicWidth
             val drawableHeight = drawable.intrinsicHeight
@@ -733,6 +781,16 @@ class MyWallpaperService : WallpaperService() {
                  (currentDrawable as BitmapDrawable).bitmap?.isRecycled == true)
             
             if (needsRecovery) {
+                // Backoff: if we've already failed several times recently, skip recovery
+                val now = System.currentTimeMillis()
+                if (recoveryFailCount >= maxRecoveryFailsBeforeCooldown &&
+                    (now - lastRecoveryAttemptTime) < recoveryCooldownMs) {
+                    // Still in cooldown — draw a solid fallback instead of spamming recovery
+                    drawFallbackBackground()
+                    return
+                }
+                lastRecoveryAttemptTime = now
+                
                 Log.w("WallE", "drawFrame: drawable is null or recycled, attempting recovery...")
                 AppLogger.w("drawFrame: attempting drawable recovery")
                 
@@ -742,6 +800,7 @@ class MyWallpaperService : WallpaperService() {
                     val reloadedDrawable = loadDrawableFromUri(savedUri)
                     if (reloadedDrawable != null) {
                         currentDrawable = reloadedDrawable
+                        recoveryFailCount = 0
                         Log.d("WallE", "drawFrame: recovered drawable from saved URI: $savedUri")
                         AppLogger.i("drawFrame: recovered drawable successfully")
                     }
@@ -752,6 +811,7 @@ class MyWallpaperService : WallpaperService() {
                     val reloadedDrawable = loadDrawableFromUri(sharedCurrentImageUri!!)
                     if (reloadedDrawable != null) {
                         currentDrawable = reloadedDrawable
+                        recoveryFailCount = 0
                         Log.d("WallE", "drawFrame: recovered drawable from shared state")
                     }
                 }
@@ -765,16 +825,24 @@ class MyWallpaperService : WallpaperService() {
                             currentDrawable = reloadedDrawable
                             sharedCurrentImageUri = firstImage
                             settingsPrefs.edit().putString("current_wallpaper_uri", firstImage).apply()
+                            recoveryFailCount = 0
                             Log.d("WallE", "drawFrame: recovered using first slideshow image")
                             AppLogger.i("drawFrame: recovered using first slideshow image")
                         }
                     }
                 }
                 
-                // Final check - if still null, can't draw
+                // Final check - if still null, draw fallback and enter cooldown
                 if (currentDrawable == null) {
-                    Log.e("WallE", "drawFrame: recovery failed, cannot draw")
-                    AppLogger.e("drawFrame: all recovery attempts failed")
+                    recoveryFailCount++
+                    if (recoveryFailCount >= maxRecoveryFailsBeforeCooldown) {
+                        Log.e("WallE", "drawFrame: recovery failed $recoveryFailCount times, entering ${recoveryCooldownMs/1000}s cooldown")
+                        AppLogger.e("drawFrame: all recovery attempts failed, cooldown for ${recoveryCooldownMs/1000}s")
+                    } else {
+                        Log.e("WallE", "drawFrame: recovery failed (attempt $recoveryFailCount/$maxRecoveryFailsBeforeCooldown)")
+                        AppLogger.e("drawFrame: recovery attempt $recoveryFailCount failed")
+                    }
+                    drawFallbackBackground()
                     return
                 }
             }
@@ -967,23 +1035,29 @@ class MyWallpaperService : WallpaperService() {
             if (visible) {
                 // If drawable is null, try to reload it from shared state or current URI
                 if (currentDrawable == null) {
-                    Log.w("WallE", "Drawable is null on visibility change, attempting to reload...")
-                    AppLogger.w("Visibility changed but drawable is null - attempting recovery")
-                    val currentUri = settingsPrefs.getString("current_wallpaper_uri", null)
-                    if (currentUri != null) {
-                        val reloadedDrawable = loadDrawableFromUri(currentUri)
-                        if (reloadedDrawable != null) {
-                            currentDrawable = reloadedDrawable
-                            Log.d("WallE", "Successfully reloaded drawable from: $currentUri")
-                            AppLogger.i("Successfully recovered drawable on visibility change")
-                        } else {
-                            Log.e("WallE", "Failed to reload drawable, trying to sync from shared state")
-                            AppLogger.e("Failed to recover drawable - attempting sync")
+                    // Only attempt recovery if we're not in cooldown
+                    val now = System.currentTimeMillis()
+                    if (recoveryFailCount < maxRecoveryFailsBeforeCooldown ||
+                        (now - lastRecoveryAttemptTime) >= recoveryCooldownMs) {
+                        Log.w("WallE", "Drawable is null on visibility change, attempting to reload...")
+                        AppLogger.w("Visibility changed but drawable is null - attempting recovery")
+                        val currentUri = settingsPrefs.getString("current_wallpaper_uri", null)
+                        if (currentUri != null) {
+                            val reloadedDrawable = loadDrawableFromUri(currentUri)
+                            if (reloadedDrawable != null) {
+                                currentDrawable = reloadedDrawable
+                                recoveryFailCount = 0
+                                Log.d("WallE", "Successfully reloaded drawable from: $currentUri")
+                                AppLogger.i("Successfully recovered drawable on visibility change")
+                            } else {
+                                Log.e("WallE", "Failed to reload drawable, trying to sync from shared state")
+                                AppLogger.e("Failed to recover drawable - attempting sync")
+                                syncFromSharedState()
+                            }
+                        } else if (sharedCurrentImageUri != null) {
+                            Log.d("WallE", "No saved URI, syncing from shared state")
                             syncFromSharedState()
                         }
-                    } else if (sharedCurrentImageUri != null) {
-                        Log.d("WallE", "No saved URI, syncing from shared state")
-                        syncFromSharedState()
                     }
                 }
                 
