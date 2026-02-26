@@ -95,6 +95,12 @@ class MyWallpaperService : WallpaperService() {
             GestureDetector(this@MyWallpaperService, object : GestureDetector.SimpleOnGestureListener() {
                 override fun onDoubleTap(e: MotionEvent): Boolean {
                     if (doubleTapEnabled) {
+                        // Only allow double-tap skip on the homescreen, not the lockscreen
+                        val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                        if (km?.isKeyguardLocked == true) {
+                            Log.d("WallE", "Double-tap ignored: device is locked")
+                            return false
+                        }
                         skipToNextWallpaper()
                         return true
                     }
@@ -293,6 +299,19 @@ class MyWallpaperService : WallpaperService() {
                     }
                 }
                 
+                // If first 3 attempts failed, try all remaining images
+                if (newDrawable == null && slideshowImages.size > maxAttempts) {
+                    Log.w("WallE", "First $maxAttempts failed, scanning all ${slideshowImages.size} images")
+                    for (uri in slideshowImages) {
+                        val candidate = loadDrawableFromUri(uri)
+                        if (candidate != null) {
+                            newDrawable = candidate
+                            nextImageUri = uri
+                            break
+                        }
+                    }
+                }
+                
                 if (newDrawable != null && nextImageUri != null) {
                     sharedCurrentImageUri = nextImageUri // Update shared state
                     startTransition(newDrawable, nextImageUri)
@@ -470,6 +489,20 @@ class MyWallpaperService : WallpaperService() {
                 currentImageIndex = (currentImageIndex + 1) % slideshowImages.size
                 return slideshowImages[currentImageIndex]
             }
+        }
+
+        override fun onSurfaceChanged(
+            holder: SurfaceHolder,
+            format: Int,
+            width: Int,
+            height: Int
+        ) {
+            super.onSurfaceChanged(holder, format, width, height)
+            Log.d("WallE", "onSurfaceChanged: ${width}x${height}")
+            // Clear cached blur since dimensions changed (e.g. rotation)
+            cachedBlurredBitmap?.recycle()
+            cachedBlurredBitmap = null
+            drawFrame()
         }
 
         override fun onSurfaceCreated(holder: SurfaceHolder) {
@@ -760,9 +793,10 @@ class MyWallpaperService : WallpaperService() {
                 val offsetX = (canvasWidth - scaledWidth) / 2
                 bounds = Rect(offsetX, 0, offsetX + scaledWidth, canvasHeight)
             } else {
-                // Image is taller than canvas - fit width and anchor at top (center horizontally)
+                // Image is taller than canvas - fit width and center vertically
                 val scaledHeight = (canvasWidth / imageRatio).toInt()
-                bounds = Rect(0, 0, canvasWidth, scaledHeight)
+                val offsetY = (canvasHeight - scaledHeight) / 2
+                bounds = Rect(0, offsetY, canvasWidth, offsetY + scaledHeight)
             }
             
             return bounds
@@ -832,15 +866,40 @@ class MyWallpaperService : WallpaperService() {
                     }
                 }
                 
-                // Final check - if still null, draw fallback and enter cooldown
+                // Final check - if still null, try skipping through all images before giving up
+                if (currentDrawable == null && slideshowImages.isNotEmpty()) {
+                    Log.w("WallE", "drawFrame: trying all slideshow images before giving up")
+                    for (i in slideshowImages.indices) {
+                        val candidateUri = slideshowImages[i]
+                        val candidateDrawable = loadDrawableFromUri(candidateUri)
+                        if (candidateDrawable != null) {
+                            currentDrawable = candidateDrawable
+                            sharedCurrentImageUri = candidateUri
+                            settingsPrefs.edit().putString("current_wallpaper_uri", candidateUri).apply()
+                            recoveryFailCount = 0
+                            Log.d("WallE", "drawFrame: recovered by skipping to image $i: $candidateUri")
+                            AppLogger.i("drawFrame: recovered by skipping to valid image")
+                            break
+                        }
+                    }
+                }
+                
                 if (currentDrawable == null) {
                     recoveryFailCount++
                     if (recoveryFailCount >= maxRecoveryFailsBeforeCooldown) {
                         Log.e("WallE", "drawFrame: recovery failed $recoveryFailCount times, entering ${recoveryCooldownMs/1000}s cooldown")
                         AppLogger.e("drawFrame: all recovery attempts failed, cooldown for ${recoveryCooldownMs/1000}s")
+                        // Schedule a retry after cooldown instead of permanently giving up
+                        handler.postDelayed({
+                            recoveryFailCount = 0
+                            loadSlideshowImages()
+                            drawFrame()
+                        }, recoveryCooldownMs)
                     } else {
                         Log.e("WallE", "drawFrame: recovery failed (attempt $recoveryFailCount/$maxRecoveryFailsBeforeCooldown)")
                         AppLogger.e("drawFrame: recovery attempt $recoveryFailCount failed")
+                        // Retry shortly
+                        handler.postDelayed({ drawFrame() }, 2000)
                     }
                     drawFallbackBackground()
                     return
