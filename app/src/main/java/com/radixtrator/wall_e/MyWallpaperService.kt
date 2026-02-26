@@ -171,8 +171,9 @@ class MyWallpaperService : WallpaperService() {
                         handler.postDelayed({ drawFrame() }, 500)
                     }
                     Intent.ACTION_USER_PRESENT -> {
-                        // User unlocked - keep isKeyguardGoingAway true
-                        Log.d("WallE", "Screen state changed: ${intent.action} (user unlocked), currentDrawable=${currentDrawable != null}")
+                        // User unlocked - ensure isKeyguardGoingAway is set even if onCommand didn't fire
+                        isKeyguardGoingAway = true
+                        Log.d("WallE", "Screen state changed: ${intent.action} (user unlocked), isKeyguardGoingAway=true, currentDrawable=${currentDrawable != null}")
                         cachedBlurredBitmap?.recycle()
                         cachedBlurredBitmap = null
                         drawFrame()
@@ -677,6 +678,13 @@ class MyWallpaperService : WallpaperService() {
                     targetHeight = displayMetrics.heightPixels
                 }
                 
+                // If dimensions are still 0 (surface not ready), use sensible defaults
+                if (targetWidth <= 0 || targetHeight <= 0) {
+                    val displayMetrics = resources.displayMetrics
+                    targetWidth = maxOf(displayMetrics.widthPixels, 1080)
+                    targetHeight = maxOf(displayMetrics.heightPixels, 1920)
+                }
+                
                 // Read the entire stream into a byte array first (prevents race condition)
                 val imageBytes = contentResolver.openInputStream(uri)?.use { stream ->
                     stream.readBytes()
@@ -731,6 +739,11 @@ class MyWallpaperService : WallpaperService() {
             targetWidth: Int,
             targetHeight: Int
         ): Int {
+            // Guard against zero dimensions to prevent ArithmeticException
+            if (imageWidth <= 0 || imageHeight <= 0 || targetWidth <= 0 || targetHeight <= 0) {
+                return 1
+            }
+            
             // Calculate the largest inSampleSize that keeps dimensions larger than target
             var inSampleSize = 1
             
@@ -866,41 +879,14 @@ class MyWallpaperService : WallpaperService() {
                     }
                 }
                 
-                // Final check - if still null, try skipping through all images before giving up
-                if (currentDrawable == null && slideshowImages.isNotEmpty()) {
-                    Log.w("WallE", "drawFrame: trying all slideshow images before giving up")
-                    for (i in slideshowImages.indices) {
-                        val candidateUri = slideshowImages[i]
-                        val candidateDrawable = loadDrawableFromUri(candidateUri)
-                        if (candidateDrawable != null) {
-                            currentDrawable = candidateDrawable
-                            sharedCurrentImageUri = candidateUri
-                            settingsPrefs.edit().putString("current_wallpaper_uri", candidateUri).apply()
-                            recoveryFailCount = 0
-                            Log.d("WallE", "drawFrame: recovered by skipping to image $i: $candidateUri")
-                            AppLogger.i("drawFrame: recovered by skipping to valid image")
-                            break
-                        }
-                    }
-                }
-                
+                // If still null after all lightweight recovery attempts, draw fallback
+                // Don't loop through all images here — drawFrame is called very frequently
+                // and loading images from disk is expensive. The next executeScheduledUpdate
+                // or visibility change will retry naturally.
                 if (currentDrawable == null) {
                     recoveryFailCount++
-                    if (recoveryFailCount >= maxRecoveryFailsBeforeCooldown) {
-                        Log.e("WallE", "drawFrame: recovery failed $recoveryFailCount times, entering ${recoveryCooldownMs/1000}s cooldown")
-                        AppLogger.e("drawFrame: all recovery attempts failed, cooldown for ${recoveryCooldownMs/1000}s")
-                        // Schedule a retry after cooldown instead of permanently giving up
-                        handler.postDelayed({
-                            recoveryFailCount = 0
-                            loadSlideshowImages()
-                            drawFrame()
-                        }, recoveryCooldownMs)
-                    } else {
-                        Log.e("WallE", "drawFrame: recovery failed (attempt $recoveryFailCount/$maxRecoveryFailsBeforeCooldown)")
-                        AppLogger.e("drawFrame: recovery attempt $recoveryFailCount failed")
-                        // Retry shortly
-                        handler.postDelayed({ drawFrame() }, 2000)
-                    }
+                    Log.e("WallE", "drawFrame: recovery failed (attempt $recoveryFailCount/$maxRecoveryFailsBeforeCooldown)")
+                    AppLogger.e("drawFrame: recovery attempt $recoveryFailCount failed")
                     drawFallbackBackground()
                     return
                 }
