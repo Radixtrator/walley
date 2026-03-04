@@ -392,7 +392,7 @@ class MyWallpaperService : WallpaperService() {
             // So we don't need to check which engine is "primary" - just let all engines call it
             
             Log.d("WallE", "scheduleNextUpdate: slideshowImages.size=${slideshowImages.size}, interval=${slideshowInterval}ms (${slideshowInterval/1000/60} min)")
-            AppLogger.i("scheduleNextUpdate: images=${slideshowImages.size}, interval=${slideshowInterval/1000/60}min")
+            AppLogger.d("scheduleNextUpdate: images=${slideshowImages.size}, interval=${slideshowInterval/1000/60}min")
             
             try {
                 // Use Foreground Service for reliable timing

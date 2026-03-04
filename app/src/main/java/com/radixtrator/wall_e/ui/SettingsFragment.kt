@@ -52,6 +52,7 @@ class SettingsFragment : Fragment(),
 
     private lateinit var locationRuleAdapter: LocationRuleAdapter
     private lateinit var timeRuleAdapter: TimeRuleAdapter
+    private var isLoadingSettings = false
     
     private val albumViewModel: AlbumViewModel by activityViewModels {
         AlbumViewModelFactory(requireActivity().application)
@@ -425,6 +426,7 @@ class SettingsFragment : Fragment(),
     }
 
     private fun saveSettings() {
+        if (isLoadingSettings) return
         val intervalValue = binding.intervalValueEditText.text.toString().toIntOrNull() ?: 0
         val intervalUnitPosition = binding.intervalUnitSpinner.selectedItemPosition
         val isRandom = binding.randomOrderSwitch.isChecked
@@ -446,6 +448,7 @@ class SettingsFragment : Fragment(),
     }
 
     private fun loadSettings() {
+        isLoadingSettings = true
         val sharedPreferences = requireContext().getSharedPreferences("wallpaper_settings", android.content.Context.MODE_PRIVATE)
         val intervalValue = sharedPreferences.getInt("interval_value", 5)
         val intervalUnit = sharedPreferences.getInt("interval_unit", 1) // Default to minutes
@@ -466,6 +469,7 @@ class SettingsFragment : Fragment(),
         binding.blurStrengthLabel.visibility = if (blurLockscreen) View.VISIBLE else View.GONE
         binding.blurStrengthValue.visibility = if (blurLockscreen) View.VISIBLE else View.GONE
         binding.blurStrengthSlider.visibility = if (blurLockscreen) View.VISIBLE else View.GONE
+        isLoadingSettings = false
     }
 
     private fun setupCurrentWallpaperBanner() {

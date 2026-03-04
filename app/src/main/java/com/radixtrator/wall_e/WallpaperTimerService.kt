@@ -38,7 +38,7 @@ class WallpaperTimerService : Service() {
     
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         Log.d(TAG, "onStartCommand: action=${intent?.action}")
-        AppLogger.i("TimerService: onStartCommand action=${intent?.action}")
+        AppLogger.d("TimerService: onStartCommand action=${intent?.action}")
         
         try {
             when (intent?.action) {
@@ -48,7 +48,7 @@ class WallpaperTimerService : Service() {
                         startTimer()
                     } else {
                         Log.d(TAG, "Timer already running, ignoring START")
-                        AppLogger.i("TimerService: timer already running, skipping start")
+                        AppLogger.d("TimerService: timer already running, skipping start")
                     }
                 }
                 ACTION_STOP -> {
@@ -100,7 +100,7 @@ class WallpaperTimerService : Service() {
         }
         
         val unitName = when (intervalUnit) { 0 -> "sec" 1 -> "min" 2 -> "hr" else -> "?" }
-        AppLogger.i("TimerService: loaded interval = $intervalValue $unitName = ${intervalMs/1000/60} min total")
+            AppLogger.d("TimerService: loaded interval = $intervalValue $unitName = ${intervalMs/1000/60} min total")
     }
     
     private fun startTimer() {
@@ -110,11 +110,11 @@ class WallpaperTimerService : Service() {
         
         try {
             // Start as foreground service
-            AppLogger.i("TimerService: starting foreground")
+            AppLogger.d("TimerService: starting foreground")
             startForeground(NOTIFICATION_ID, createNotification())
             
             // Create timer on background thread (non-daemon so it survives in the foreground service)
-            AppLogger.i("TimerService: creating timer with interval ${intervalMs}ms (${intervalMs/1000/60} min)")
+            AppLogger.d("TimerService: creating timer with interval ${intervalMs}ms (${intervalMs/1000/60} min)")
             timer = Timer("WallpaperTimer", false).apply {
                 scheduleAtFixedRate(object : TimerTask() {
                     override fun run() {
@@ -141,7 +141,7 @@ class WallpaperTimerService : Service() {
             WallpaperSwitchWorker.scheduleNext(applicationContext)
             
             val nextTickTime = System.currentTimeMillis() + intervalMs
-            AppLogger.i("TimerService: started, next tick at ${java.text.SimpleDateFormat("HH:mm:ss").format(java.util.Date(nextTickTime))}")
+            AppLogger.d("TimerService: started, next tick at ${java.text.SimpleDateFormat("HH:mm:ss").format(java.util.Date(nextTickTime))}")
         } catch (e: Exception) {
             Log.e(TAG, "Error starting timer", e)
             AppLogger.e("TimerService startTimer ERROR: ${e.message}")
@@ -160,7 +160,7 @@ class WallpaperTimerService : Service() {
         stopTimer()
         startTimer()
         Log.d(TAG, "Timer restarted with interval ${intervalMs}ms")
-        AppLogger.i("TimerService: restarted with interval ${intervalMs/1000/60} min")
+            AppLogger.d("TimerService: restarted with interval ${intervalMs/1000/60} min")
     }
     
     private fun createNotificationChannel() {
@@ -214,7 +214,7 @@ class WallpaperTimerService : Service() {
         
         fun start(context: Context) {
             try {
-                AppLogger.i("TimerService.start called")
+                AppLogger.d("TimerService.start called")
                 
                 val intent = Intent(context, WallpaperTimerService::class.java).apply {
                     action = ACTION_START
@@ -234,7 +234,7 @@ class WallpaperTimerService : Service() {
             // Log the call stack to find out who is stopping the service
             val stackTrace = Thread.currentThread().stackTrace
             val caller = stackTrace.getOrNull(3)?.let { "${it.className}.${it.methodName}:${it.lineNumber}" } ?: "unknown"
-            AppLogger.i("TimerService.stop called from: $caller")
+            AppLogger.d("TimerService.stop called from: $caller")
             try {
                 val intent = Intent(context, WallpaperTimerService::class.java).apply {
                     action = ACTION_STOP
@@ -247,7 +247,7 @@ class WallpaperTimerService : Service() {
         }
         
         fun restart(context: Context) {
-            AppLogger.i("TimerService.restart called")
+            AppLogger.d("TimerService.restart called")
             try {
                 val intent = Intent(context, WallpaperTimerService::class.java).apply {
                     action = ACTION_RESTART
