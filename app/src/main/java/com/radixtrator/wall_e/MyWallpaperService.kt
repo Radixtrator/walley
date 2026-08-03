@@ -24,6 +24,7 @@ import android.util.Log
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.SurfaceHolder
+import androidx.core.content.ContextCompat
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.radixtrator.wall_e.data.Album
@@ -84,6 +85,11 @@ class MyWallpaperService : WallpaperService() {
         private val maxDrawRetries = 5 // Maximum retry attempts for canvas lock
         private var isSurfaceValid = false // Track if surface is still valid
         
+        // Timestamp of the last successful advance. Both the in-engine ticker and the alarm
+        // can fire for the same slot; this makes a duplicate tick a no-op instead of skipping
+        // an image.
+        private var lastAdvanceAtMs = 0L
+
         // Recovery backoff to prevent tight recovery loops when no valid images exist
         private var lastRecoveryAttemptTime = 0L
         private var recoveryFailCount = 0
@@ -190,7 +196,7 @@ class MyWallpaperService : WallpaperService() {
                 "interval_value", "interval_unit" -> {
                     // Timer interval changed - restart the timer with new interval
                     AppLogger.i("Settings: interval changed, restarting timer")
-                    WallpaperTimerService.restart(applicationContext)
+                    WallpaperScheduler.restart(applicationContext)
                     loadSettings()
                 }
                 "random_order" -> {
@@ -246,20 +252,55 @@ class MyWallpaperService : WallpaperService() {
                     }
                     
                     // Start timer if not running (don't restart if already running)
-                    WallpaperTimerService.start(applicationContext)
+                    WallpaperScheduler.start(applicationContext)
                     AppLogger.i("Albums reloaded: ${slideshowImages.size} images")
                 } else {
                     // No images - stop the timer
-                    WallpaperTimerService.stop(applicationContext)
+                    WallpaperScheduler.stop(applicationContext)
                     AppLogger.w("No images after album reload - timer stopped")
                 }
             }
         }
 
+        /**
+         * Ticks the slideshow while the wallpaper is actually on screen.
+         *
+         * The alarm scheduler is coarse by design (inexact alarms, 1-minute floor), so intervals
+         * shorter than that are honoured here instead — which is exactly when the user is looking
+         * at the wallpaper and can tell.
+         */
+        private val visibleTickRunnable = object : Runnable {
+            override fun run() {
+                if (!isVisible) return
+                executeScheduledUpdate()
+                handler.postDelayed(this, slideshowInterval)
+            }
+        }
+
+        private fun startVisibleTicker() {
+            handler.removeCallbacks(visibleTickRunnable)
+            if (isVisible && slideshowImages.isNotEmpty()) {
+                handler.postDelayed(visibleTickRunnable, slideshowInterval)
+            }
+        }
+
+        private fun stopVisibleTicker() {
+            handler.removeCallbacks(visibleTickRunnable)
+        }
+
         // Called by the shared timer runnable
         fun executeScheduledUpdate() {
             Log.d("WallE", "executeScheduledUpdate called - images count: ${slideshowImages.size}")
-            
+
+            // Ignore a second tick for the same slot. Anything arriving in the first quarter of
+            // the interval is a duplicate from the other timing source, not a real due tick.
+            val now = System.currentTimeMillis()
+            if (lastAdvanceAtMs != 0L && now - lastAdvanceAtMs < slideshowInterval / 4) {
+                Log.d("WallE", "executeScheduledUpdate: ignoring duplicate tick")
+                return
+            }
+            lastAdvanceAtMs = now
+
             // Health check: ensure current drawable is still valid before proceeding
             val drawableNeedsRecovery = currentDrawable == null || 
                 (currentDrawable is BitmapDrawable && 
@@ -381,27 +422,28 @@ class MyWallpaperService : WallpaperService() {
                 }
                 
                 // Restart the slideshow timer with fresh countdown
-                WallpaperTimerService.restart(applicationContext)
+                WallpaperScheduler.restart(applicationContext)
             } else {
                 AppLogger.w("Rule triggered but no images in slideshow")
             }
         }
         
         private fun scheduleNextUpdate() {
-            // The timer service handles deduplication internally with isServiceRunning flag
-            // So we don't need to check which engine is "primary" - just let all engines call it
-            
+            // Every engine may call this; the alarm is keyed on a single PendingIntent, so
+            // repeat calls replace rather than stack.
+
             Log.d("WallE", "scheduleNextUpdate: slideshowImages.size=${slideshowImages.size}, interval=${slideshowInterval}ms (${slideshowInterval/1000/60} min)")
             AppLogger.d("scheduleNextUpdate: images=${slideshowImages.size}, interval=${slideshowInterval/1000/60}min")
             
             try {
-                // Use Foreground Service for reliable timing
                 if (slideshowImages.isNotEmpty()) {
-                    WallpaperTimerService.start(applicationContext)
+                    WallpaperScheduler.start(applicationContext)
+                    startVisibleTicker()
                 } else {
+                    stopVisibleTicker()
                     Log.w("WallE", "scheduleNextUpdate: No images in slideshow, timer NOT scheduled")
                     AppLogger.w("scheduleNextUpdate: No images, stopping timer")
-                    WallpaperTimerService.stop(applicationContext)
+                    WallpaperScheduler.stop(applicationContext)
                 }
             } catch (e: Exception) {
                 Log.e("WallE", "Error in scheduleNextUpdate", e)
@@ -551,7 +593,14 @@ class MyWallpaperService : WallpaperService() {
                         addAction(ACTION_UPDATE_WALLPAPER)
                         addAction(ACTION_ALBUMS_CHANGED)
                     }
-                    applicationContext.registerReceiver(globalReceiver, updateFilter, Context.RECEIVER_NOT_EXPORTED)
+                    // ContextCompat handles the flag-taking overload only existing from API 26,
+                    // and the flag itself only being honoured from API 33.
+                    ContextCompat.registerReceiver(
+                        applicationContext,
+                        globalReceiver,
+                        updateFilter,
+                        ContextCompat.RECEIVER_NOT_EXPORTED
+                    )
                     isGlobalReceiverRegistered = true
                     Log.d("WallE", "Global receiver registered for UPDATE_WALLPAPER and ALBUMS_CHANGED")
                 }
@@ -563,7 +612,12 @@ class MyWallpaperService : WallpaperService() {
                 addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(Intent.ACTION_USER_PRESENT)
             }
-            registerReceiver(screenStateReceiver, screenFilter, Context.RECEIVER_NOT_EXPORTED)
+            ContextCompat.registerReceiver(
+                this@MyWallpaperService,
+                screenStateReceiver,
+                screenFilter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
             
             settingsPrefs = getSharedPreferences("wallpaper_settings", Context.MODE_PRIVATE)
             albumPrefs = getSharedPreferences("album_prefs", Context.MODE_PRIVATE)
@@ -1027,7 +1081,7 @@ class MyWallpaperService : WallpaperService() {
             }
             
             // Restart timer service to reset the countdown
-            WallpaperTimerService.restart(applicationContext)
+            WallpaperScheduler.restart(applicationContext)
             Log.d("WallE", "skipToNextWallpaper: Restarted timer service")
             
             // Load and transition to next wallpaper
@@ -1115,10 +1169,13 @@ class MyWallpaperService : WallpaperService() {
                 handler.postDelayed({ drawFrame() }, 250)
                 handler.postDelayed({ drawFrame() }, 500)
                 handler.postDelayed({ drawFrame() }, 1000)
+
+                // Drive the slideshow ourselves while on screen; the alarm covers screen-off.
+                startVisibleTicker()
             } else {
+                stopVisibleTicker()
                 drawFrame()
             }
-            // Note: We no longer pause/resume the handler here - it continues in the background
         }
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
@@ -1143,10 +1200,10 @@ class MyWallpaperService : WallpaperService() {
                 
                 // Only cancel timer and unregister global receiver if this was the LAST engine
                 if (engines.isEmpty()) {
-                    // Note: We don't stop the timer service here because the wallpaper service
-                    // may be restarted and we want the scheduling to persist
-                    // WallpaperTimerService.stop(applicationContext)
-                    
+                    // The alarm schedule is deliberately left armed: the wallpaper service is
+                    // torn down and recreated routinely, and re-arming on every surface change
+                    // would reset the user's countdown.
+
                     // Unregister global receiver
                     synchronized(MyWallpaperService::class.java) {
                         if (isGlobalReceiverRegistered && globalReceiver != null) {

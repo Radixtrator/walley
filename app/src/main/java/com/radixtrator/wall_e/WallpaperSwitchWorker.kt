@@ -13,8 +13,12 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
 /**
- * Worker that triggers wallpaper switches at scheduled intervals.
- * Uses WorkManager for reliable scheduling that survives Doze mode and app restarts.
+ * Backstop for the alarm-driven slideshow clock.
+ *
+ * Alarms can be dropped when the process is killed or the device reboots; WorkManager persists
+ * its queue, so this re-fires the switch if the alarm never arrived. It deliberately does *not*
+ * re-arm the alarm — doing so would push the next alarm back by a full interval on every tick,
+ * and any interval longer than this worker's period would then never fire.
  */
 class WallpaperSwitchWorker(
     context: Context,
@@ -31,14 +35,11 @@ class WallpaperSwitchWorker(
                 setPackage(applicationContext.packageName)
             }
             applicationContext.sendBroadcast(intent)
-            
-            // Ensure the foreground timer service is still running.
-            // If the system killed it, this brings it back.
-            WallpaperTimerService.start(applicationContext)
-            
-            // Schedule the next WorkManager backup tick
+
+            // Chain the next backstop tick. The engine's duplicate-tick guard means this being
+            // slightly out of phase with the alarm costs nothing.
             scheduleNext(applicationContext)
-            
+
             Result.success()
         } catch (e: Exception) {
             Log.e(TAG, "Error in WallpaperSwitchWorker", e)
@@ -55,18 +56,11 @@ class WallpaperSwitchWorker(
          * Schedules the next wallpaper switch based on current settings.
          */
         fun scheduleNext(context: Context) {
-            val prefs = context.getSharedPreferences("wallpaper_settings", Context.MODE_PRIVATE)
-            val intervalValue = prefs.getInt("interval_value", 5)
-            val intervalUnit = prefs.getInt("interval_unit", 1) // 0=seconds, 1=minutes, 2=hours
-            
-            // Convert to milliseconds
-            val intervalMs = when (intervalUnit) {
-                0 -> intervalValue * 1000L // seconds
-                1 -> intervalValue * 60 * 1000L // minutes
-                2 -> intervalValue * 60 * 60 * 1000L // hours
-                else -> 5 * 60 * 1000L // default 5 minutes
-            }
-            
+            // WorkManager will not honour a delay below about 15 minutes anyway, so asking for
+            // less just burns wakeups. Short intervals are the engine ticker's job.
+            val intervalMs = WallpaperScheduler.readIntervalMs(context)
+                .coerceAtLeast(TimeUnit.MINUTES.toMillis(15))
+
             // WorkManager has a minimum interval of 15 minutes for PeriodicWork,
             // so we use OneTimeWorkRequest with chained scheduling for shorter intervals
             val workRequest = OneTimeWorkRequestBuilder<WallpaperSwitchWorker>()

@@ -18,7 +18,7 @@ class BootReceiver : BroadcastReceiver() {
             
             if (hasAlbums) {
                 Log.d("BootReceiver", "Restarting wallpaper timer service after boot")
-                WallpaperTimerService.start(context)
+                WallpaperScheduler.start(context)
             }
             
             // Check if there are any enabled location rules

@@ -25,9 +25,6 @@ class WallEApplication : Application() {
             defaultHandler?.uncaughtException(thread, throwable)
         }
         
-        // Initialize premium manager
-        PremiumManager.init(this)
-        
         // Apply dynamic colors (Material You) on Android 12+
         // This makes the app's colors adapt to the user's wallpaper/system theme
         DynamicColors.applyToActivitiesIfAvailable(this)

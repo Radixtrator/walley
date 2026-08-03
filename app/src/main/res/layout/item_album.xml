@@ -98,7 +98,7 @@
                 android:contentDescription="Delete album"
                 android:padding="8dp"
                 android:src="@android:drawable/ic_menu_delete"
-                android:tint="?attr/colorError" />
+                app:tint="?attr/colorError" />
         </LinearLayout>
 
     </androidx.constraintlayout.widget.ConstraintLayout>

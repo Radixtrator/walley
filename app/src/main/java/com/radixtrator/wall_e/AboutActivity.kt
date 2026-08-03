@@ -1,8 +1,10 @@
 package com.radixtrator.wall_e
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import com.radixtrator.wall_e.databinding.ActivityAboutBinding
 
@@ -15,41 +17,45 @@ class AboutActivity : AppCompatActivity() {
         binding = ActivityAboutBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        // Setup toolbar
-        binding.toolbar.setNavigationOnClickListener {
-            finish()
-        }
+        binding.toolbar.setNavigationOnClickListener { finish() }
 
-        // Set version from BuildConfig
-        try {
-            val packageInfo = packageManager.getPackageInfo(packageName, 0)
-            binding.versionText.text = "Version ${packageInfo.versionName}"
-        } catch (e: Exception) {
-            binding.versionText.text = "Version 1.0.0"
-        }
+        binding.versionText.text = getString(R.string.about_version, BuildConfig.VERSION_NAME)
 
-        // Setup click listeners for contact info
         binding.emailRow.setOnClickListener {
             val intent = Intent(Intent.ACTION_SENDTO).apply {
-                data = Uri.parse("mailto:contact@example.com")
-                putExtra(Intent.EXTRA_SUBJECT, "Wall-E App Feedback")
+                data = Uri.parse("mailto:${getString(R.string.about_contact_email)}")
+                putExtra(Intent.EXTRA_SUBJECT, getString(R.string.about_email_subject))
             }
-            startActivity(Intent.createChooser(intent, "Send Email"))
+            launchOrWarn(Intent.createChooser(intent, null))
         }
 
         binding.websiteRow.setOnClickListener {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com"))
-            startActivity(intent)
+            openUrl(getString(R.string.about_website_url))
+        }
+
+        binding.privacyRow.setOnClickListener {
+            openUrl(getString(R.string.about_privacy_policy_url))
         }
 
         binding.githubRow.setOnClickListener {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Radixtrator/Wall-E"))
-            startActivity(intent)
+            openUrl(getString(R.string.about_github_url))
         }
-        
-        // View debug logs
+
         binding.viewLogsButton.setOnClickListener {
             startActivity(Intent(this, LogViewerActivity::class.java))
+        }
+    }
+
+    private fun openUrl(url: String) {
+        launchOrWarn(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    }
+
+    /** A device with no browser or mail client should show a message, not crash. */
+    private fun launchOrWarn(intent: Intent) {
+        try {
+            startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(this, R.string.about_no_app_for_link, Toast.LENGTH_SHORT).show()
         }
     }
 }

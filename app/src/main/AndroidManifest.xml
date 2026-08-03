@@ -1,30 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
+
+    <!--
+        Location is used only by the optional location-rule feature, to detect arriving at or
+        leaving places the user has chosen. Coordinates never leave the device.
+    -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <!-- Background location permission required for location-based wallpaper rules -->
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
-        android:maxSdkVersion="32" />
-    <!-- OSMDroid permissions -->
+
+    <!-- OSMDroid map tiles for the location picker -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+
+    <!-- Pre-Android 10 only: writing backup JSON to the public Downloads folder -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
-    <!-- Boot receiver permission to restart location service after reboot -->
+
+    <!-- Re-arm the slideshow schedule and geofences after a reboot -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <!-- Required for exact alarms on Android 12+ -->
-    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
-    <!-- Alternative for Android 13+ (auto-granted for certain app types) -->
-    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+
+    <!--
+        Photos are added through the Storage Access Framework, which grants long-lived access to
+        the specific files and folders the user picks. No broad media-read permission is needed,
+        and none is requested.
+    -->
 
     <application
         android:name=".WallEApplication"
@@ -55,6 +60,12 @@
             android:enabled="true"
             android:exported="false" />
 
+        <!-- Drives the slideshow clock via inexact alarms; see WallpaperScheduler -->
+        <receiver
+            android:name=".WallpaperAlarmReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
         <receiver
             android:name=".BootReceiver"
             android:enabled="true"
@@ -74,43 +85,28 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        
+
         <activity
             android:name=".AboutActivity"
             android:exported="false"
             android:theme="@style/Theme.WallE" />
-        
+
         <activity
             android:name=".OnboardingActivity"
             android:exported="false"
             android:theme="@style/Theme.WallE" />
-            
-        <activity
-            android:name=".PremiumActivity"
-            android:exported="false"
-            android:label="Go Premium"
-            android:theme="@style/Theme.WallE" />
 
         <activity
             android:name=".MapActivity"
-            android:label="Select Location" />
+            android:exported="false"
+            android:label="@string/map_activity_title"
+            android:theme="@style/Theme.WallE" />
 
         <activity
             android:name=".LogViewerActivity"
-            android:label="Debug Logs"
-            android:theme="@style/Theme.WallE"
-            android:exported="false" />
-
-        <!-- Foreground service for reliable wallpaper timing -->
-        <service
-            android:name=".WallpaperTimerService"
             android:exported="false"
-            android:foregroundServiceType="specialUse"
-            tools:ignore="ForegroundServicePermission">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="wallpaper_slideshow_timer" />
-        </service>
+            android:label="@string/log_viewer_title"
+            android:theme="@style/Theme.WallE" />
 
     </application>
 

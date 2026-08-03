@@ -28,7 +28,7 @@
             android:contentDescription="Delete image"
             android:padding="4dp"
             android:src="@android:drawable/ic_menu_close_clear_cancel"
-            android:tint="@android:color/white" />
+            app:tint="@android:color/white" />
 
     </FrameLayout>
 

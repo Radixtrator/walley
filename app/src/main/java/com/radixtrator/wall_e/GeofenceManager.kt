@@ -1,13 +1,11 @@
 package com.radixtrator.wall_e
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.util.Log
-import androidx.core.content.ContextCompat
+import com.radixtrator.wall_e.permissions.PermissionsManager
 import com.google.android.gms.location.Geofence
 import com.google.android.gms.location.GeofencingClient
 import com.google.android.gms.location.GeofencingRequest
@@ -35,17 +33,13 @@ class GeofenceManager(private val context: Context) {
             return
         }
 
-        // Remove all existing geofences first
-        geofencingClient.removeGeofences(geofencePendingIntent)
-
-        // Filter enabled rules
         val enabledRules = rules.filter { it.isEnabled }
         if (enabledRules.isEmpty()) {
             Log.d(TAG, "No enabled rules to set up")
+            removeAllGeofences()
             return
         }
 
-        // Create geofences for each enabled rule
         val geofences = enabledRules.map { rule ->
             Geofence.Builder()
                 .setRequestId(rule.id.toString())
@@ -65,12 +59,18 @@ class GeofenceManager(private val context: Context) {
             .addGeofences(geofences)
             .build()
 
-        geofencingClient.addGeofences(geofencingRequest, geofencePendingIntent)
-            .addOnSuccessListener {
-                Log.d(TAG, "Successfully added ${geofences.size} geofences")
-            }
-            .addOnFailureListener { e ->
-                Log.e(TAG, "Failed to add geofences", e)
+        // Both calls are async against the same PendingIntent, so the add has to wait for the
+        // remove. Firing them together let the removal land last and wipe the new geofences.
+        geofencingClient.removeGeofences(geofencePendingIntent)
+            .addOnCompleteListener {
+                geofencingClient.addGeofences(geofencingRequest, geofencePendingIntent)
+                    .addOnSuccessListener {
+                        Log.d(TAG, "Successfully added ${geofences.size} geofences")
+                    }
+                    .addOnFailureListener { e ->
+                        Log.e(TAG, "Failed to add geofences", e)
+                        AppLogger.e("Failed to register geofences: ${e.message}")
+                    }
             }
     }
 
@@ -84,16 +84,13 @@ class GeofenceManager(private val context: Context) {
             }
     }
 
-    private fun hasLocationPermission(): Boolean {
-        return ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_FINE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED &&
-        ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_BACKGROUND_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-    }
+    /**
+     * Background location is a separate grant only from Android 10. Requiring it unconditionally
+     * meant geofences were never registered at all on Android 7-9, where the permission does not
+     * exist and can never be granted.
+     */
+    private fun hasLocationPermission(): Boolean =
+        PermissionsManager.canRunLocationRules(context)
 
     companion object {
         private const val TAG = "GeofenceManager"

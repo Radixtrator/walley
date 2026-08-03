@@ -3,32 +3,26 @@
     xmlns:app="http://schemas.android.com/apk/res-auto">
     
     <item
-        android:id="@+id/action_premium"
-        android:title="Go Premium"
-        android:icon="@android:drawable/btn_star_big_on"
-        app:showAsAction="never" />
-    
-    <item
         android:id="@+id/action_backup"
-        android:title="Backup"
+        android:title="@string/action_backup"
         android:icon="@android:drawable/ic_menu_upload"
         app:showAsAction="never" />
     
     <item
         android:id="@+id/action_restore"
-        android:title="Restore"
+        android:title="@string/action_restore"
         android:icon="@android:drawable/ic_menu_revert"
         app:showAsAction="never" />
     
     <item
         android:id="@+id/action_onboarding"
-        android:title="Show Tutorial"
+        android:title="@string/action_onboarding"
         android:icon="@android:drawable/ic_menu_help"
         app:showAsAction="never" />
     
     <item
         android:id="@+id/action_about"
-        android:title="About"
+        android:title="@string/action_about"
         android:icon="@android:drawable/ic_menu_info_details"
         app:showAsAction="never" />
         

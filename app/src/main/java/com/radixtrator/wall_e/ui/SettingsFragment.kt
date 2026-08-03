@@ -1,10 +1,8 @@
 package com.radixtrator.wall_e.ui
 
-import android.Manifest
 import android.app.WallpaperManager
 import android.content.ComponentName
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -22,7 +20,6 @@ import android.widget.PopupMenu
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
-import androidx.core.content.ContextCompat
 import androidx.core.view.MenuHost
 import androidx.core.view.MenuProvider
 import androidx.fragment.app.Fragment
@@ -30,18 +27,20 @@ import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.Lifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.bumptech.glide.Glide
+import com.google.android.material.snackbar.Snackbar
+import com.radixtrator.wall_e.AboutActivity
 import com.radixtrator.wall_e.BackupManager
 import com.radixtrator.wall_e.GeofenceManager
-import com.radixtrator.wall_e.LocationRuleService
 import com.radixtrator.wall_e.MyWallpaperService
-import com.radixtrator.wall_e.PremiumActivity
-import com.radixtrator.wall_e.PremiumManager
 import com.radixtrator.wall_e.R
 import com.radixtrator.wall_e.RulePriorityManager
 import com.radixtrator.wall_e.TimeRuleScheduler
+import com.radixtrator.wall_e.OnboardingActivity
 import com.radixtrator.wall_e.data.LocationRule
 import com.radixtrator.wall_e.data.TimeRule
 import com.radixtrator.wall_e.databinding.FragmentSettingsBinding
+import com.radixtrator.wall_e.permissions.LocationPermissionFlow
+import com.radixtrator.wall_e.permissions.PermissionsManager
 
 class SettingsFragment : Fragment(), 
     AddLocationRuleDialogFragment.AddLocationRuleDialogListener,
@@ -73,47 +72,18 @@ class SettingsFragment : Fragment(),
         uri?.let { performRestore(it) }
     }
 
-    // Step 1: Request foreground location permissions
-    private val requestForegroundLocationLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { permissions ->
-        val fineLocationGranted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true
-        val coarseLocationGranted = permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        
-        if (fineLocationGranted || coarseLocationGranted) {
-            // Foreground location granted, now request background location
-            requestBackgroundLocationPermission()
-        } else {
-            Toast.makeText(requireContext(), "Location permission is required for location-based rules", Toast.LENGTH_LONG).show()
+    /**
+     * Two-step location grant with the disclosure Play's location policy requires. Only ever
+     * started from an explicit user action — enabling a rule or adding one — never on screen load.
+     */
+    private val locationPermissionFlow = LocationPermissionFlow(
+        caller = this,
+        activityProvider = { requireActivity() },
+        onGranted = { setupGeofences() },
+        onDenied = { message ->
+            view?.let { Snackbar.make(it, message, Snackbar.LENGTH_LONG).show() }
         }
-    }
-
-    // Step 2: Request background location permission (Android 10+)
-    private val requestBackgroundLocationLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { isGranted ->
-        if (isGranted) {
-            // Also check for notification permission on Android 13+
-            checkNotificationPermissionAndStart()
-        } else {
-            AlertDialog.Builder(requireContext())
-                .setTitle("Background Location Required")
-                .setMessage("To change wallpapers based on your location, this app needs background location access. Please select 'Allow all the time' in the permission settings.")
-                .setPositiveButton("OK", null)
-                .show()
-        }
-    }
-
-    // Step 3: Request notification permission (Android 13+)
-    private val requestNotificationLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { isGranted ->
-        if (isGranted || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            startLocationService()
-        } else {
-            Toast.makeText(requireContext(), "Notification permission is needed to run location service", Toast.LENGTH_LONG).show()
-        }
-    }
+    )
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?,
@@ -184,7 +154,7 @@ class SettingsFragment : Fragment(),
         locationRuleAdapter = LocationRuleAdapter(
             onToggleRule = { rule, isEnabled ->
                 locationRuleViewModel.toggleLocationRule(rule.id, isEnabled)
-                manageLocationService()
+                manageLocationService(userInitiated = isEnabled)
             },
             onEditRule = { rule ->
                 val editDialog = AddLocationRuleDialogFragment.newInstance(rule)
@@ -199,9 +169,10 @@ class SettingsFragment : Fragment(),
             layoutManager = LinearLayoutManager(context)
             adapter = locationRuleAdapter
         }
+        binding.grantLocationButton.setOnClickListener { locationPermissionFlow.request() }
         loadLocationRules()
-        
-        // Check if service should be running based on enabled rules
+
+        // Re-register geofences if permission already exists; never prompts on screen load.
         manageLocationService()
         
         // Time-based rules setup
@@ -241,27 +212,24 @@ class SettingsFragment : Fragment(),
     private fun setupAddRuleFab() {
         binding.addRuleFab.setOnClickListener { view ->
             val popup = PopupMenu(requireContext(), view)
-            popup.menu.add(0, 1, 0, "Time Rule").setIcon(android.R.drawable.ic_menu_recent_history)
-            popup.menu.add(0, 2, 1, "Location Rule").setIcon(android.R.drawable.ic_menu_mylocation)
-            
-            // Try to show icons in popup menu
-            try {
-                val fieldPopup = PopupMenu::class.java.getDeclaredField("mPopup")
-                fieldPopup.isAccessible = true
-                val menuPopupHelper = fieldPopup.get(popup)
-                val setForceShowIcon = menuPopupHelper.javaClass.getDeclaredMethod("setForceShowIcon", Boolean::class.java)
-                setForceShowIcon.invoke(menuPopupHelper, true)
-            } catch (e: Exception) {
-                // Ignore if reflection fails
+            popup.menu.add(0, MENU_TIME_RULE, 0, R.string.rule_type_time)
+                .setIcon(android.R.drawable.ic_menu_recent_history)
+            popup.menu.add(0, MENU_LOCATION_RULE, 1, R.string.rule_type_location)
+                .setIcon(android.R.drawable.ic_menu_mylocation)
+
+            // Public API since Android 10. The old reflection into PopupMenu.mPopup hit the
+            // restricted non-SDK list, so it was one platform update away from throwing.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                popup.setForceShowIcon(true)
             }
-            
+
             popup.setOnMenuItemClickListener { item ->
                 when (item.itemId) {
-                    1 -> {
+                    MENU_TIME_RULE -> {
                         AddTimeRuleDialogFragment().show(childFragmentManager, "AddTimeRuleDialog")
                         true
                     }
-                    2 -> {
+                    MENU_LOCATION_RULE -> {
                         AddLocationRuleDialogFragment().show(childFragmentManager, "AddLocationRuleDialog")
                         true
                     }
@@ -277,44 +245,33 @@ class SettingsFragment : Fragment(),
         menuHost.addMenuProvider(object : MenuProvider {
             override fun onCreateMenu(menu: Menu, menuInflater: MenuInflater) {
                 menuInflater.inflate(R.menu.menu_settings, menu)
-                // Hide premium option if already premium
-                menu.findItem(R.id.action_premium)?.isVisible = !PremiumManager.isPremiumUser()
-            }
-            
-            override fun onPrepareMenu(menu: Menu) {
-                // Update premium menu visibility each time menu is shown
-                menu.findItem(R.id.action_premium)?.isVisible = !PremiumManager.isPremiumUser()
             }
 
             override fun onMenuItemSelected(menuItem: MenuItem): Boolean {
                 return when (menuItem.itemId) {
-                    R.id.action_premium -> {
-                        startActivity(Intent(requireContext(), PremiumActivity::class.java))
-                        true
-                    }
                     R.id.action_backup -> {
                         performBackup()
                         true
                     }
                     R.id.action_restore -> {
                         AlertDialog.Builder(requireContext())
-                            .setTitle("Restore Backup")
-                            .setMessage("This will replace all your current albums, rules, and settings with the backup. Continue?")
-                            .setPositiveButton("Restore") { _, _ ->
+                            .setTitle(R.string.restore_backup_title)
+                            .setMessage(R.string.restore_backup_body)
+                            .setPositiveButton(R.string.restore_backup_confirm) { _, _ ->
                                 restoreFilePicker.launch("application/json")
                             }
-                            .setNegativeButton("Cancel", null)
+                            .setNegativeButton(R.string.cancel, null)
                             .show()
                         true
                     }
                     R.id.action_onboarding -> {
                         // Reset onboarding and show it again
-                        com.radixtrator.wall_e.OnboardingActivity.resetOnboarding(requireContext())
-                        startActivity(Intent(requireContext(), com.radixtrator.wall_e.OnboardingActivity::class.java))
+                        OnboardingActivity.resetOnboarding(requireContext())
+                        startActivity(OnboardingActivity.replayIntent(requireContext()))
                         true
                     }
                     R.id.action_about -> {
-                        startActivity(Intent(requireContext(), com.radixtrator.wall_e.AboutActivity::class.java))
+                        startActivity(Intent(requireContext(), AboutActivity::class.java))
                         true
                     }
                     else -> false
@@ -325,14 +282,7 @@ class SettingsFragment : Fragment(),
     
     private fun setupCollapsibleRulesSection() {
         var isExpanded = false
-        
-        // Setup premium upsell banner
-        updateRulesPremiumUI()
-        
-        binding.unlockRulesButton.setOnClickListener {
-            startActivity(Intent(requireContext(), PremiumActivity::class.java))
-        }
-        
+
         binding.rulesHeader.setOnClickListener {
             isExpanded = !isExpanded
             
@@ -344,17 +294,6 @@ class SettingsFragment : Fragment(),
                 binding.rulesExpandIcon.rotation = 0f
             }
         }
-    }
-    
-    private fun updateRulesPremiumUI() {
-        val isPremium = PremiumManager.canUseRules()
-        
-        // Show/hide premium banner and content based on premium status
-        binding.premiumRulesBanner.visibility = if (isPremium) View.GONE else View.VISIBLE
-        binding.rulesPremiumContent.visibility = if (isPremium) View.VISIBLE else View.GONE
-        
-        // Hide the FAB if user is not premium
-        binding.addRuleFab.visibility = if (isPremium) View.VISIBLE else View.GONE
     }
     
     private fun setupRulePriority() {
@@ -506,8 +445,8 @@ class SettingsFragment : Fragment(),
                 }
             }
         } else {
-            binding.currentWallpaperInfo.text = "No wallpaper set"
-            binding.lastSwitchTime.text = "Last switched: --"
+            binding.currentWallpaperInfo.text = getString(R.string.no_wallpaper_set)
+            binding.lastSwitchTime.text = getString(R.string.last_switched_never)
             binding.goToCurrentButton.isEnabled = false
         }
     }
@@ -519,9 +458,9 @@ class SettingsFragment : Fragment(),
         if (lastSwitchTime > 0) {
             val elapsed = System.currentTimeMillis() - lastSwitchTime
             val timeAgo = formatTimeAgo(elapsed)
-            binding.lastSwitchTime.text = "Last switched: $timeAgo"
+            binding.lastSwitchTime.text = getString(R.string.last_switched, timeAgo)
         } else {
-            binding.lastSwitchTime.text = "Last switched: --"
+            binding.lastSwitchTime.text = getString(R.string.last_switched_never)
         }
     }
     
@@ -563,78 +502,6 @@ class SettingsFragment : Fragment(),
         }
     }
 
-    private fun checkPermissionsAndStartService() {
-        // Step 1: Check if foreground location permissions are granted
-        val hasFineLocation = ContextCompat.checkSelfPermission(
-            requireContext(), 
-            Manifest.permission.ACCESS_FINE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-        
-        val hasCoarseLocation = ContextCompat.checkSelfPermission(
-            requireContext(),
-            Manifest.permission.ACCESS_COARSE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-
-        if (!hasFineLocation && !hasCoarseLocation) {
-            // Request foreground location first
-            requestForegroundLocationLauncher.launch(
-                arrayOf(
-                    Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION
-                )
-            )
-        } else {
-            // Foreground location already granted, check background
-            requestBackgroundLocationPermission()
-        }
-    }
-
-    private fun requestBackgroundLocationPermission() {
-        // Android 10 (API 29) and above require background location permission
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val hasBackgroundLocation = ContextCompat.checkSelfPermission(
-                requireContext(),
-                Manifest.permission.ACCESS_BACKGROUND_LOCATION
-            ) == PackageManager.PERMISSION_GRANTED
-
-            if (!hasBackgroundLocation) {
-                // Show explanation before requesting
-                AlertDialog.Builder(requireContext())
-                    .setTitle("Background Location Needed")
-                    .setMessage("To change wallpapers based on your location even when the app is closed, please grant 'Allow all the time' permission in the next screen.")
-                    .setPositiveButton("Continue") { _, _ ->
-                        requestBackgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-                    }
-                    .setNegativeButton("Cancel", null)
-                    .show()
-            } else {
-                checkNotificationPermissionAndStart()
-            }
-        } else {
-            // Below Android 10, foreground location is sufficient
-            checkNotificationPermissionAndStart()
-        }
-    }
-
-    private fun checkNotificationPermissionAndStart() {
-        // Android 13 (API 33) and above require notification permission
-        // But for geofencing, we don't actually need it since we're not using a foreground service
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val hasNotificationPermission = ContextCompat.checkSelfPermission(
-                requireContext(),
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-
-            if (!hasNotificationPermission) {
-                requestNotificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            } else {
-                setupGeofences()
-            }
-        } else {
-            setupGeofences()
-        }
-    }
-
     private fun setupGeofences() {
         val geofenceManager = GeofenceManager(requireContext())
         val rules = locationRuleViewModel.getAllLocationRules()
@@ -642,31 +509,45 @@ class SettingsFragment : Fragment(),
     }
 
     private fun removeGeofences() {
-        val geofenceManager = GeofenceManager(requireContext())
-        geofenceManager.removeAllGeofences()
+        GeofenceManager(requireContext()).removeAllGeofences()
     }
 
-    private fun startLocationService() {
-        // Deprecated - now using geofencing
-        setupGeofences()
-    }
-
-    private fun stopLocationService() {
-        // Deprecated - now using geofencing
-        removeGeofences()
-    }
-
-    private fun manageLocationService() {
-        // Check if any rule is enabled
+    /**
+     * Reconciles geofences with the current rules.
+     *
+     * [userInitiated] separates the two reasons this runs. A screen becoming visible must never
+     * pop a permission dialog, so it only re-registers geofences when permission already exists.
+     * A tap that enables or adds a rule may ask.
+     */
+    private fun manageLocationService(userInitiated: Boolean = false) {
         val hasEnabledRules = locationRuleViewModel.getAllLocationRules().any { it.isEnabled }
-        
-        android.util.Log.d("SettingsFragment", "manageLocationService: hasEnabledRules=$hasEnabledRules")
-        
-        if (hasEnabledRules) {
-            checkPermissionsAndStartService()
-        } else {
-            stopLocationService()
+
+        if (!hasEnabledRules) {
+            removeGeofences()
+            updateLocationPermissionBanner()
+            return
         }
+
+        when {
+            PermissionsManager.canRunLocationRules(requireContext()) -> setupGeofences()
+            userInitiated -> locationPermissionFlow.request()
+            // Otherwise stay silent; the banner explains what is missing.
+        }
+        updateLocationPermissionBanner()
+    }
+
+    /**
+     * Shows an inline prompt when rules are switched on but cannot run for want of permission,
+     * so the feature never fails silently.
+     */
+    private fun updateLocationPermissionBanner() {
+        val binding = _binding ?: return
+        val hasEnabledRules = locationRuleViewModel.getAllLocationRules().any { it.isEnabled }
+        val needsPermission = hasEnabledRules &&
+            !PermissionsManager.canRunLocationRules(requireContext())
+
+        binding.locationPermissionBanner.visibility =
+            if (needsPermission) View.VISIBLE else View.GONE
     }
 
     override fun onResume() {
@@ -675,8 +556,8 @@ class SettingsFragment : Fragment(),
         setupCurrentWallpaperBanner()
         // Check if wallpaper is set
         checkWallpaper()
-        // Refresh premium UI (user might have just purchased)
-        updateRulesPremiumUI()
+        // The user may have changed permissions in system settings while we were away.
+        updateLocationPermissionBanner()
     }
 
     private fun checkWallpaper() {
@@ -697,7 +578,7 @@ class SettingsFragment : Fragment(),
         } else {
             locationRuleViewModel.addLocationRule(rule)
         }
-        manageLocationService()  // Start service if this is the first enabled rule
+        manageLocationService(userInitiated = true)  // May prompt: the user just added a rule
     }
     
     override fun onTimeRuleAdded(rule: TimeRule) {
@@ -714,5 +595,10 @@ class SettingsFragment : Fragment(),
     override fun onDestroyView() {
         super.onDestroyView()
         _binding = null
+    }
+
+    companion object {
+        private const val MENU_TIME_RULE = 1
+        private const val MENU_LOCATION_RULE = 2
     }
 }

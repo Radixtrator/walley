@@ -1,11 +1,7 @@
 package com.radixtrator.wall_e.ui
 
-import android.Manifest
-import android.app.Activity
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
 import android.util.Log
@@ -15,11 +11,11 @@ import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
 import androidx.recyclerview.widget.GridLayoutManager
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.radixtrator.wall_e.R
 import com.radixtrator.wall_e.databinding.FragmentAlbumDetailBinding
 
 class AlbumDetailFragment : Fragment() {
@@ -37,6 +33,7 @@ class AlbumDetailFragment : Fragment() {
     companion object {
         private const val TAG = "AlbumDetailFragment"
         private const val ARG_ALBUM_ID = "album_id"
+        private val IMAGE_MIME_TYPES = arrayOf("image/*")
 
         fun newInstance(albumId: Long): AlbumDetailFragment {
             Log.d(TAG, "Creating new instance with albumId: $albumId")
@@ -48,47 +45,59 @@ class AlbumDetailFragment : Fragment() {
         }
     }
 
-    // Permission launcher for Android 13+
-    private val requestPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { isGranted ->
-        if (isGranted) {
-            showImageSourceDialog()
-        } else {
-            Toast.makeText(context, "Permission denied", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    // Single image picker
+    // Single image picker.
+    //
+    // OpenDocument, not GetContent: only ACTION_OPEN_DOCUMENT hands back a URI that survives
+    // takePersistableUriPermission. GetContent URIs are revoked as soon as the process dies,
+    // so the wallpaper would go blank after a reboot — and taking a persistable grant on one
+    // throws SecurityException outright.
     private val pickImageLauncher = registerForActivityResult(
-        ActivityResultContracts.GetContent()
+        ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
-        uri?.let {
-            // Take persistable permission
-            requireContext().contentResolver.takePersistableUriPermission(
-                it,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
-            albumViewModel.addImagesToAlbum(albumId, listOf(it.toString()))
-        }
+        uri?.let { persistAndAdd(listOf(it)) }
     }
 
     // Multiple images picker
     private val pickMultipleImagesLauncher = registerForActivityResult(
-        ActivityResultContracts.GetMultipleContents()
+        ActivityResultContracts.OpenMultipleDocuments()
     ) { uris: List<Uri> ->
-        if (uris.isNotEmpty()) {
-            uris.forEach { uri ->
-                try {
-                    requireContext().contentResolver.takePersistableUriPermission(
-                        uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    )
-                } catch (e: SecurityException) {
-                    e.printStackTrace()
-                }
+        persistAndAdd(uris)
+    }
+
+    /**
+     * Takes a long-lived read grant on each picked image before storing it. Anything the system
+     * refuses to persist is dropped rather than saved as a URI that will fail to load later.
+     */
+    private fun persistAndAdd(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+
+        val persisted = uris.filter { uri ->
+            try {
+                requireContext().contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+                true
+            } catch (e: SecurityException) {
+                Log.w(TAG, "Could not persist access to $uri", e)
+                false
             }
-            albumViewModel.addImagesToAlbum(albumId, uris.map { it.toString() })
+        }
+
+        if (persisted.isEmpty()) {
+            Toast.makeText(context, R.string.album_images_not_persistable, Toast.LENGTH_LONG).show()
+            return
+        }
+
+        albumViewModel.addImagesToAlbum(albumId, persisted.map { it.toString() })
+
+        val skipped = uris.size - persisted.size
+        if (skipped > 0) {
+            Toast.makeText(
+                context,
+                getString(R.string.album_images_partially_added, persisted.size, skipped),
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
 
@@ -177,11 +186,11 @@ class AlbumDetailFragment : Fragment() {
 
     private fun setupClickListeners() {
         binding.addImagesFab.setOnClickListener {
-            checkPermissionAndShowDialog()
+            showImageSourceDialog()
         }
-        
+
         binding.addFirstImagesButton.setOnClickListener {
-            checkPermissionAndShowDialog()
+            showImageSourceDialog()
         }
         
         binding.albumNameTitle.setOnClickListener {
@@ -193,41 +202,18 @@ class AlbumDetailFragment : Fragment() {
         }
     }
 
-    private fun checkPermissionAndShowDialog() {
-        val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            Manifest.permission.READ_MEDIA_IMAGES
-        } else {
-            Manifest.permission.READ_EXTERNAL_STORAGE
-        }
-
-        when {
-            ContextCompat.checkSelfPermission(requireContext(), permission) == 
-                PackageManager.PERMISSION_GRANTED -> {
-                showImageSourceDialog()
-            }
-            shouldShowRequestPermissionRationale(permission) -> {
-                MaterialAlertDialogBuilder(requireContext())
-                    .setTitle("Permission Required")
-                    .setMessage("This app needs access to your photos to add them to albums.")
-                    .setPositiveButton("OK") { _, _ ->
-                        requestPermissionLauncher.launch(permission)
-                    }
-                    .setNegativeButton("Cancel", null)
-                    .show()
-            }
-            else -> {
-                requestPermissionLauncher.launch(permission)
-            }
-        }
-    }
-
+    /**
+     * No runtime permission is needed here. The Storage Access Framework grants access to
+     * exactly the files the user picks, which is both less intrusive and avoids declaring a
+     * broad media permission that Play requires a separate justification for.
+     */
     private fun showImageSourceDialog() {
         MaterialAlertDialogBuilder(requireContext())
-            .setTitle("Add Images")
-            .setItems(arrayOf("Single Image", "Multiple Images", "Entire Folder")) { _, which ->
+            .setTitle(R.string.album_add_images)
+            .setItems(R.array.image_source_options) { _, which ->
                 when (which) {
-                    0 -> pickImageLauncher.launch("image/*")
-                    1 -> pickMultipleImagesLauncher.launch("image/*")
+                    0 -> pickImageLauncher.launch(IMAGE_MIME_TYPES)
+                    1 -> pickMultipleImagesLauncher.launch(IMAGE_MIME_TYPES)
                     2 -> pickFolderLauncher.launch(null)
                 }
             }

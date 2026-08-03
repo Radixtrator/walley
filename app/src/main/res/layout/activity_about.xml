@@ -106,7 +106,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="16dp"
-                    android:text="contact@example.com"
+                    android:text="@string/about_contact_email"
                     android:textSize="16sp" />
 
             </LinearLayout>
@@ -131,7 +131,32 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="16dp"
-                    android:text="https://example.com"
+                    android:text="@string/about_website_display"
+                    android:textSize="16sp" />
+
+            </LinearLayout>
+
+            <!-- Privacy policy: Play requires a reachable policy URL for apps using location -->
+            <LinearLayout
+                android:id="@+id/privacy_row"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:padding="12dp"
+                android:background="?attr/selectableItemBackground">
+
+                <ImageView
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:src="@android:drawable/ic_menu_view"
+                    android:importantForAccessibility="no" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:text="@string/about_privacy_policy"
                     android:textSize="16sp" />
 
             </LinearLayout>
@@ -156,7 +181,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="16dp"
-                    android:text="github.com/Radixtrator/Wall-E"
+                    android:text="@string/about_github_display"
                     android:textSize="16sp" />
 
             </LinearLayout>

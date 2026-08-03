@@ -1,15 +1,28 @@
 *.iml
 .gradle
-/local.properties
-/.idea/caches
-/.idea/libraries
-/.idea/modules.xml
-/.idea/workspace.xml
-/.idea/navEditor.xml
-/.idea/assetWizardSettings.xml
 .DS_Store
 /build
 /captures
 .externalNativeBuild
 .cxx
+
+# Machine-local SDK path
 local.properties
+
+# IDE state. Ignored wholesale rather than file-by-file: Android Studio writes
+# machine-specific data in here (connected device serials, local JDK names,
+# deployment targets) that has no business in a shared repository.
+.idea/
+
+# Release signing — never commit
+keystore.properties
+*.jks
+*.keystore
+
+# Build artifacts
+*.apk
+*.aab
+*.aar
+
+# Local debug logs
+*.log

@@ -40,7 +40,7 @@
                 style="@style/Widget.Material3.Button.TextButton"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Skip" />
+                android:text="@string/onboarding_skip" />
 
             <View
                 android:layout_width="0dp"
@@ -51,7 +51,7 @@
                 android:id="@+id/next_button"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Next" />
+                android:text="@string/onboarding_next" />
 
         </LinearLayout>
 

@@ -1,7 +1,5 @@
 package com.radixtrator.wall_e
 
-import android.app.WallpaperManager
-import android.content.ComponentName
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
@@ -15,6 +13,9 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.google.android.material.tabs.TabLayoutMediator
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
+import com.radixtrator.wall_e.data.TimeRule
 import com.radixtrator.wall_e.databinding.ActivityMainBinding
 import com.radixtrator.wall_e.ui.AddAlbumDialogFragment
 import com.radixtrator.wall_e.ui.AlbumDetailFragment
@@ -94,8 +95,8 @@ class MainActivity : AppCompatActivity(),
 
         TabLayoutMediator(tabLayout, viewPager) { tab, position ->
             tab.text = when (position) {
-                0 -> "Settings"
-                1 -> "Albums"
+                0 -> getString(R.string.settings_tab)
+                1 -> getString(R.string.albums_tab)
                 else -> null
             }
         }.attach()
@@ -140,10 +141,18 @@ class MainActivity : AppCompatActivity(),
     
     private fun scheduleTimeRulesIfNeeded() {
         val prefs = getSharedPreferences("time_rules_prefs", MODE_PRIVATE)
-        val rulesJson = prefs.getString("time_rules", null)
-        
-        if (rulesJson != null && rulesJson.contains("\"isEnabled\":true")) {
-            // There are enabled time rules, schedule the worker
+        val rulesJson = prefs.getString("time_rules", null) ?: return
+
+        // Parse rather than substring-match: Gson's spacing is not guaranteed, and a rule named
+        // something like «"isEnabled":true» would false-positive on a raw string search.
+        val rules: List<TimeRule> = try {
+            Gson().fromJson(rulesJson, object : TypeToken<List<TimeRule>>() {}.type)
+        } catch (e: Exception) {
+            AppLogger.e("Could not parse time rules: ${e.message}")
+            return
+        }
+
+        if (rules.any { it.isEnabled }) {
             TimeRuleScheduler.schedulePeriodicCheck(this)
         }
     }
