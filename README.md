@@ -111,21 +111,52 @@ app/src/main/java/com/radixtrator/wall_e/
 
 This is the least obvious part of the codebase, and the part most likely to be "fixed" wrongly.
 
-The wallpaper advances from two independent sources:
+The governing idea is that a wallpaper only has to be right **when somebody is looking at it**,
+which is a much weaker requirement than firing on time.
 
-1. **While the wallpaper is visible**, the engine ticks itself with a `Handler`. This is what makes
-   intervals shorter than a minute work, and it costs nothing because the wallpaper is already
-   running.
-2. **While the screen is off**, `WallpaperScheduler` uses `AlarmManager.setAndAllowWhileIdle`, and
-   `WallpaperSwitchWorker` re-fires through WorkManager if an alarm is dropped.
+**The countdown is a persisted deadline** (`next_switch_at` in `wallpaper_settings`), not a delay
+held by whichever timer happens to be running. This matters: a surface recreation, a visibility
+change and an album reload all re-arm the schedule, and when each of those re-armed from *now* the
+countdown was reset far more often than a five-minute interval could elapse, so the slideshow
+never advanced at all. Only `restart()` resets the deadline; `start()` resumes it and is safe to
+call as often as you like.
 
-The alarms are *inexact* on purpose. Exact alarms need `SCHEDULE_EXACT_ALARM`, which Google Play
-only grants to alarm and calendar apps, and a wallpaper arriving a couple of minutes late is not
-worth that. For the same reason there is no foreground service: a slideshow timer does not qualify
-for any Play-approved `foregroundServiceType`.
+Against that deadline, three things can advance the wallpaper:
 
-Because two sources can fire for the same slot, `executeScheduledUpdate()` ignores any tick that
-arrives within a quarter of the interval of the last one.
+1. **While the wallpaper is on screen**, the engine ticks itself with a `Handler`, posted for
+   whatever is *left* of the deadline. This is exact, costs nothing because the wallpaper is
+   already running, and is what makes sub-minute intervals work.
+2. **While it is on screen**, `WallpaperScheduler` also arms an inexact `setAndAllowWhileIdle`
+   alarm as a safety net for a stalled `Handler`, with `WallpaperSwitchWorker` behind it. For
+   short intervals the `Handler` keeps pushing these out, so in practice they rarely fire.
+3. **When it comes back on screen**, `catchUpIfOverdue()` advances immediately if more than an
+   interval has passed since `last_switch_time`. One image, however long we were away — the user
+   only sees one, and burning a slot per elapsed interval would tear through the shuffle deck.
+
+**Nothing at all is scheduled while the wallpaper is off screen.** No alarms, no wakeups, no
+decoding a picture nobody can see; an overnight idle costs zero wakeups even at a thirty-second
+interval. A switch "due" at 3am simply happens as the user unlocks, which from their side is
+indistinguishable from having happened on time.
+
+For that to be true the catch-up has to be *instant*, which is what `preloadNextImage()` is for.
+It pulls the next image off the queue early and decodes it on a background thread — when the
+wallpaper goes off screen, and after every switch — so showing it is a pointer swap. Without it
+the catch-up put a full read-and-decode on the main thread at the moment of unlock, and the
+previous image visibly sat there for a beat before changing. The preload is dropped whenever the
+queue resets (`queueGeneration` also invalidates a decode that was already in flight) and when
+`onTrimMemory` asks for memory back, since it is a whole screen-sized bitmap held purely for
+smoothness.
+
+That last point is also why exact alarms are not worth pursuing. Everything they would improve is
+either already exact (the on-screen `Handler`) or invisible (anything off screen), so the
+`SCHEDULE_EXACT_ALARM` permission — restricted by Google Play to alarm and calendar apps — would
+buy nothing but wakeups. There is no foreground service for the same reason, plus a slideshow does
+not qualify for any Play-approved `foregroundServiceType`, and an FGS would not exempt alarms from
+Doze anyway.
+
+Because more than one source can fire for the same slot, `executeScheduledUpdate()` ignores any
+tick arriving within a quarter of the interval of the last one, capped at ten seconds so a long
+interval cannot swallow an alarm that genuinely ran late.
 
 ### Storage
 

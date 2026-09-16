@@ -53,30 +53,34 @@ class WallpaperSwitchWorker(
         const val WORK_NAME = "wallpaper_switch_work"
         
         /**
-         * Schedules the next wallpaper switch based on current settings.
+         * Schedules the next backstop tick, timed off the shared switch deadline.
+         *
+         * [replaceExisting] must be false for merely re-arming an existing countdown. Replacing
+         * unconditionally meant every surface recreation pushed the backstop another 15 minutes
+         * out, so on a busy device it never ran.
          */
-        fun scheduleNext(context: Context) {
+        fun scheduleNext(context: Context, replaceExisting: Boolean = true) {
             // WorkManager will not honour a delay below about 15 minutes anyway, so asking for
             // less just burns wakeups. Short intervals are the engine ticker's job.
-            val intervalMs = WallpaperScheduler.readIntervalMs(context)
+            val delayMs = WallpaperScheduler.remainingMs(context)
                 .coerceAtLeast(TimeUnit.MINUTES.toMillis(15))
 
             // WorkManager has a minimum interval of 15 minutes for PeriodicWork,
             // so we use OneTimeWorkRequest with chained scheduling for shorter intervals
             val workRequest = OneTimeWorkRequestBuilder<WallpaperSwitchWorker>()
-                .setInitialDelay(intervalMs, TimeUnit.MILLISECONDS)
+                .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
                 .addTag(WORK_NAME)
                 .build()
-            
+
             WorkManager.getInstance(context).enqueueUniqueWork(
                 WORK_NAME,
-                ExistingWorkPolicy.REPLACE, // Replace any existing scheduled work
+                if (replaceExisting) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
                 workRequest
             )
-            
-            val intervalMinutes = intervalMs / 1000 / 60
-            Log.d(TAG, "Scheduled next wallpaper switch in ${intervalMs}ms (${intervalMinutes} min)")
-            AppLogger.i("Scheduled next switch in $intervalMinutes min via WorkManager")
+
+            val delayMinutes = delayMs / 1000 / 60
+            Log.d(TAG, "Scheduled next wallpaper switch in ${delayMs}ms (${delayMinutes} min)")
+            AppLogger.i("Scheduled next switch in $delayMinutes min via WorkManager")
         }
         
         /**

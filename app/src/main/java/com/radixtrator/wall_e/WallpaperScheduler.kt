@@ -4,61 +4,149 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.os.Build
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 
 /**
  * Drives the slideshow clock.
  *
- * This replaces the old foreground service. A wallpaper slideshow does not qualify for any
- * Play-approved foregroundServiceType, and it does not need one: while the wallpaper is actually
- * visible the engine ticks itself with a Handler, and this scheduler only has to cover the
- * screen-off case.
+ * A wallpaper only has to be right *when somebody is looking at it*, which is a much weaker
+ * requirement than firing on time, and the whole design leans on that:
  *
- * It uses *inexact* alarms deliberately. Exact alarms would need SCHEDULE_EXACT_ALARM, which Play
- * only grants to alarm and calendar apps, and a wallpaper arriving a few minutes late is not a
- * problem worth that permission. Each alarm re-arms the next one so intervals below the
- * 15-minute WorkManager floor still work while the device is awake.
+ * - **On screen**, the engine ticks itself with a `Handler`. That is exact, costs nothing extra
+ *   because the wallpaper is already running, and is what makes sub-minute intervals work.
+ * - **Off screen**, nothing is scheduled at all. No alarms, no wakeups, no image decoding for a
+ *   picture nobody can see. The engine catches up the moment it becomes visible again, so a
+ *   switch that was "due" at 3am simply happens as the user unlocks the phone — from their side
+ *   indistinguishable from having happened on time.
+ *
+ * The alarm therefore exists only as a safety net for a stalled `Handler` while the screen is on,
+ * where the device is awake anyway. That also makes exact alarms pointless here: everything they
+ * would improve is either already exact or invisible.
  */
 object WallpaperScheduler {
 
     private const val TAG = "WallpaperScheduler"
     private const val REQUEST_CODE = 4201
+    private const val PREFS_NAME = "wallpaper_settings"
+
+    /**
+     * Wall-clock time the next switch is due.
+     *
+     * The countdown lives here rather than in whichever timer happens to be running, because all
+     * three timing sources (the alarm, the WorkManager backstop, and the engine's own Handler)
+     * are torn down and rebuilt by routine events — a surface recreation, the wallpaper becoming
+     * visible, an album reload. Each of those used to re-arm from "now", so with an interval of
+     * more than a minute or two the countdown was reset far more often than it could elapse and
+     * the slideshow simply never advanced.
+     */
+    private const val KEY_NEXT_SWITCH_AT = "next_switch_at"
 
     /** Below this, Doze coalescing makes alarms useless, so only the visible engine ticks. */
     private const val MIN_ALARM_INTERVAL_MS = 60_000L
 
+    /**
+     * Arms the schedule for whatever is left of the current countdown.
+     *
+     * Safe to call repeatedly: a switch that is already pending keeps its original due time.
+     */
     fun start(context: Context) {
-        val intervalMs = readIntervalMs(context)
-        schedule(context, intervalMs)
+        val remainingMs = remainingMs(context)
+        if (!isWorthScheduling(context)) {
+            standDown(context)
+            return
+        }
+        armAlarm(context, remainingMs)
         // WorkManager is the belt-and-braces path: it survives process death and reboots in a
-        // way alarms alone do not.
-        WallpaperSwitchWorker.scheduleNext(context)
-        AppLogger.d("WallpaperScheduler: started, interval=${intervalMs}ms")
+        // way alarms alone do not. KEEP, so re-arming does not push the backstop out either.
+        WallpaperSwitchWorker.scheduleNext(context, replaceExisting = false)
+        AppLogger.d("WallpaperScheduler: armed, next switch in ${remainingMs}ms")
     }
 
+    /**
+     * Resets the countdown to a full interval from now.
+     *
+     * For the cases where a fresh countdown is what the user expects: they changed the interval,
+     * skipped by hand, or a rule swapped the album set out from under the slideshow.
+     */
     fun restart(context: Context) {
-        cancelAlarm(context)
-        start(context)
-        AppLogger.d("WallpaperScheduler: restarted")
+        val intervalMs = readIntervalMs(context)
+        setDeadline(context, System.currentTimeMillis() + intervalMs)
+        if (!isWorthScheduling(context)) {
+            standDown(context)
+            return
+        }
+        armAlarm(context, intervalMs)
+        WallpaperSwitchWorker.scheduleNext(context, replaceExisting = true)
+        AppLogger.d("WallpaperScheduler: restarted, interval=${intervalMs}ms")
     }
 
     fun stop(context: Context) {
-        cancelAlarm(context)
-        WallpaperSwitchWorker.cancel(context)
+        standDown(context)
+        prefs(context).edit().remove(KEY_NEXT_SWITCH_AT).apply()
         AppLogger.d("WallpaperScheduler: stopped")
     }
 
-    /** Called by [WallpaperAlarmReceiver] after each tick to queue the following one. */
-    fun scheduleNext(context: Context) {
-        schedule(context, readIntervalMs(context))
+    /**
+     * Whether a background wakeup can actually accomplish anything right now.
+     *
+     * If the wallpaper is not on a screen, a tick would decode an image nobody sees and then be
+     * thrown away, so we schedule nothing and let `catchUpIfOverdue` settle up on the next
+     * visibility change. This is what keeps an overnight idle at zero wakeups even when the user
+     * has picked a thirty-second interval.
+     */
+    private fun isWorthScheduling(context: Context): Boolean {
+        val screenOn = context.getSystemService(PowerManager::class.java)?.isInteractive ?: true
+        return screenOn && MyWallpaperService.hasEngineOnScreen()
     }
 
-    private fun schedule(context: Context, intervalMs: Long) {
+    /** Releases both background timers without forgetting where the countdown had got to. */
+    private fun standDown(context: Context) {
+        cancelAlarm(context)
+        WallpaperSwitchWorker.cancel(context)
+    }
+
+    /** Called after each tick to queue the following one. */
+    fun scheduleNext(context: Context) {
+        restart(context)
+    }
+
+    /**
+     * Milliseconds until the next switch falls due, seeding a deadline if there is not one yet.
+     *
+     * Also pulls in a deadline that is further out than a whole interval, which is what a
+     * shortened interval or a clock change leaves behind.
+     */
+    fun remainingMs(context: Context): Long {
+        val intervalMs = readIntervalMs(context)
+        val now = System.currentTimeMillis()
+        var deadline = prefs(context).getLong(KEY_NEXT_SWITCH_AT, 0L)
+
+        if (deadline <= 0L || deadline > now + intervalMs) {
+            deadline = now + intervalMs
+            setDeadline(context, deadline)
+        }
+
+        return (deadline - now).coerceAtLeast(0L)
+    }
+
+    private fun prefs(context: Context): SharedPreferences =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private fun setDeadline(context: Context, atMs: Long) {
+        prefs(context).edit().putLong(KEY_NEXT_SWITCH_AT, atMs).apply()
+    }
+
+    private fun armAlarm(context: Context, delayMs: Long) {
         val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return
+
+        // The floor applies to the alarm only, never to the deadline: sub-minute intervals are
+        // the visible engine ticker's job.
         val triggerAt = SystemClock.elapsedRealtime() +
-            intervalMs.coerceAtLeast(MIN_ALARM_INTERVAL_MS)
+            delayMs.coerceAtLeast(MIN_ALARM_INTERVAL_MS)
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {

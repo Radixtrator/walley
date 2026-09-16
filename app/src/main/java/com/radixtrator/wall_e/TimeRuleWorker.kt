@@ -54,20 +54,22 @@ class TimeRuleWorker(
             
             if (activeRule != null) {
                 Log.d(TAG, "Active time rule found: ${activeRule.ruleName}")
-                
-                // Only apply if this is a different rule than last time
+
+                // Decide on the album state itself rather than on a remembered rule id. If the
+                // first application never reached the wallpaper, or something else re-activated
+                // an album since, the rule has to be able to put things back.
+                val applied = applyTimeRule(activeRule, albumsPrefs, gson)
+
                 if (activeRule.id != lastAppliedRuleId) {
-                    Log.d(TAG, "Applying time rule: ${activeRule.ruleName}")
-                    applyTimeRule(activeRule, albumsPrefs, gson)
-                    
-                    // Save the applied rule ID
                     settingsPrefs.edit()
                         .putLong("last_time_rule_id", activeRule.id)
                         .apply()
-                    
+                }
+
+                if (applied) {
                     AppLogger.i("Time rule applied: ${activeRule.ruleName}")
                 } else {
-                    Log.d(TAG, "Rule already applied, skipping")
+                    Log.d(TAG, "Albums already match rule, nothing to do")
                 }
             } else {
                 Log.d(TAG, "No active time rule at this time")
@@ -87,26 +89,34 @@ class TimeRuleWorker(
         }
     }
     
-    private fun applyTimeRule(rule: TimeRule, albumsPrefs: android.content.SharedPreferences, gson: Gson) {
+    /** @return true if the stored album selection had to change. */
+    private fun applyTimeRule(
+        rule: TimeRule,
+        albumsPrefs: android.content.SharedPreferences,
+        gson: Gson
+    ): Boolean {
         // Load all albums
-        val albumsJson = albumsPrefs.getString("albums", null) ?: return
-        
+        val albumsJson = albumsPrefs.getString("albums", null) ?: return false
+
         val albumsType = object : TypeToken<MutableList<Album>>() {}.type
         val allAlbums: MutableList<Album> = gson.fromJson(albumsJson, albumsType)
-        
+
         // Activate only albums in this rule
         val updatedAlbums = allAlbums.map { album ->
             album.copy(isInSlideshow = rule.albumIds.contains(album.id))
         }
-        
+
+        if (updatedAlbums == allAlbums) return false
+
         // Save updated albums
         val updatedJson = gson.toJson(updatedAlbums)
         albumsPrefs.edit().putString("albums", updatedJson).apply()
-        
+
         // Notify the WallpaperService to reload albums
         MyWallpaperService.notifyAlbumsChanged(applicationContext)
-        
+
         Log.d(TAG, "Activated ${rule.albumIds.size} albums for rule '${rule.ruleName}'")
+        return true
     }
 
     companion object {
