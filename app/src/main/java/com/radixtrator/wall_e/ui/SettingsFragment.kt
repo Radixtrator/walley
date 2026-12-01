@@ -14,7 +14,6 @@ import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
-import android.widget.ArrayAdapter
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.MenuHost
 import androidx.core.view.MenuProvider
@@ -177,9 +176,9 @@ class SettingsFragment : Fragment() {
 
     private fun setupIntervalControls() {
         val units = resources.getStringArray(R.array.time_units)
-        binding.intervalUnitDropdown.setAdapter(
-            ArrayAdapter(requireContext(), android.R.layout.simple_list_item_1, units)
-        )
+        // setSimpleItems uses a non-filtering adapter; a plain ArrayAdapter filters by the
+        // field's current text, so the menu would only ever offer the unit already selected.
+        binding.intervalUnitDropdown.setSimpleItems(units)
 
         binding.intervalChips.setOnCheckedStateChangeListener { _, checkedIds ->
             if (isLoadingSettings) return@setOnCheckedStateChangeListener

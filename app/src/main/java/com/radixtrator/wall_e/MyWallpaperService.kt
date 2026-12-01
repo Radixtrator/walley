@@ -311,20 +311,47 @@ class MyWallpaperService : WallpaperService() {
         // Double tap detection using GestureDetector (lazy to ensure context is available)
         private val gestureDetector by lazy {
             GestureDetector(this@MyWallpaperService, object : GestureDetector.SimpleOnGestureListener() {
-                override fun onDoubleTap(e: MotionEvent): Boolean {
-                    if (doubleTapEnabled) {
-                        // Only allow double-tap skip on the homescreen, not the lockscreen
-                        val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-                        if (km?.isKeyguardLocked == true) {
-                            Log.d("WallE", "Double-tap ignored: device is locked")
-                            return false
-                        }
-                        skipToNextWallpaper()
-                        return true
-                    }
-                    return false
-                }
+                override fun onDoubleTap(e: MotionEvent): Boolean = handleDoubleTap()
             })
+        }
+
+        // Most launchers don't pass raw touches to the wallpaper; they send an
+        // "android.wallpaper.tap" command per tap instead, so double-taps are detected from
+        // those too. lastSkipAtMs stops one double-tap from skipping twice where a launcher
+        // delivers both.
+        private var lastTapAtMs = 0L
+        private var lastTapX = 0
+        private var lastTapY = 0
+        private var lastSkipAtMs = 0L
+
+        private fun onWallpaperTap(x: Int, y: Int) {
+            val now = android.os.SystemClock.uptimeMillis()
+            val slop = (48 * resources.displayMetrics.density).toInt()
+            val isSecondTap = now - lastTapAtMs <= android.view.ViewConfiguration.getDoubleTapTimeout() &&
+                kotlin.math.abs(x - lastTapX) <= slop && kotlin.math.abs(y - lastTapY) <= slop
+            if (isSecondTap) {
+                lastTapAtMs = 0L
+                handleDoubleTap()
+            } else {
+                lastTapAtMs = now
+                lastTapX = x
+                lastTapY = y
+            }
+        }
+
+        private fun handleDoubleTap(): Boolean {
+            if (!doubleTapEnabled) return false
+            // Only allow double-tap skip on the homescreen, not the lockscreen
+            val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+            if (km?.isKeyguardLocked == true) {
+                Log.d("WallE", "Double-tap ignored: device is locked")
+                return false
+            }
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - lastSkipAtMs < 500L) return true
+            lastSkipAtMs = now
+            skipToNextWallpaper()
+            return true
         }
         
         // Screen state receiver for blur detection (per-engine)
@@ -1652,6 +1679,7 @@ class MyWallpaperService : WallpaperService() {
 
         override fun onCommand(action: String?, x: Int, y: Int, z: Int, extras: android.os.Bundle?, resultRequested: Boolean): android.os.Bundle? {
             Log.d("WallE", "onCommand: action=$action")
+            if (action == android.app.WallpaperManager.COMMAND_TAP) onWallpaperTap(x, y)
             
             // Detect when keyguard is going away (unlocking)
             if (action == "android.wallpaper.keyguardgoingaway") {
