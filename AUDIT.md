@@ -61,7 +61,7 @@ Severity: **P0** loses data or crashes · **P1** a visible bug or a broken featu
 - [x] **Rescanning a folder deletes images that were added one by one.** At `ui/AlbumDetailFragment.kt:616`, the rescan replaces the whole list. Fix: replace only the URIs that belong to the folder tree.
 - [ ] **Linking a folder adds duplicates.** *(Duplicates fixed via `distinct()`; the old folder's images still stay.)* In `ui/AlbumDetailFragment.kt:428,566`, `addImagesToAlbum` doesn't deduplicate, and when a different folder is linked the old folder's images stay.
 - [ ] **Persisted URI grants are never released.** No code calls `releasePersistableUriPermission`, and Android caps an app at 512 grants (128 before Android 11). Release the grant when an image, an album or a linked folder is removed.
-- [ ] **Restored URIs have no permission on a new device.** *(The cleanup worker no longer strips them; re-link prompt still missing.)* `AlbumCleanupWorker` then strips them all. After a restore, compare the URIs against `persistedUriPermissions` and ask the user to re-link folders instead of deleting.
+- [x] **Restored URIs have no permission on a new device.** *(Albums are flagged "needs access", with a Reconnect folder button.)* `AlbumCleanupWorker` then strips them all. After a restore, compare the URIs against `persistedUriPermissions` and ask the user to re-link folders instead of deleting.
 - [x] **The album detail screen disappears after rotation.**
   - `MainActivity.kt:105-140`: container visibility is set by hand and never restored, so the restored fragment sits in a container that is `gone`.
   - Fix: derive visibility from `backStackEntryCount`.

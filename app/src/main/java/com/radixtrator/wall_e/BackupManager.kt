@@ -1,11 +1,7 @@
 package com.radixtrator.wall_e
 
-import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
-import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
 import android.util.Log
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
@@ -17,9 +13,6 @@ import com.radixtrator.wall_e.data.BackupSettings
 import com.radixtrator.wall_e.data.BackupSettingsDto
 import com.radixtrator.wall_e.data.LocationRule
 import com.radixtrator.wall_e.data.TimeRule
-import java.io.File
-import java.io.FileOutputStream
-import java.io.InputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -32,41 +25,29 @@ object BackupManager {
     private const val TAG = "BackupManager"
     private val gson: Gson = GsonBuilder().setPrettyPrinting().create()
     
+    /** The whole backup as JSON: albums, rules and settings. */
+    fun backupJson(context: Context): String = gson.toJson(gatherBackupData(context))
+
     /**
-     * Creates a backup of all app data and saves it to the Downloads folder.
-     * 
-     * @return The URI of the created backup file, or null if failed
+     * Writes a backup to [uri], a document the user picked or created through the Storage Access
+     * Framework (so no storage permission is needed). Truncates any previous contents.
      */
-    fun createBackup(context: Context): Uri? {
-        try {
-            Log.d(TAG, "Creating backup...")
-            
-            // Gather all data
-            val backupData = gatherBackupData(context)
-            
-            // Convert to JSON
-            val json = gson.toJson(backupData)
-            
-            // Generate filename with timestamp
-            val timestamp = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date())
-            val filename = "wall_e_backup_$timestamp.json"
-            
-            // Save to Downloads folder
-            val uri = saveToDownloads(context, filename, json)
-            
-            if (uri != null) {
-                Log.d(TAG, "Backup created successfully: $uri")
-                AppLogger.i("Backup created: $filename")
-            }
-            
-            return uri
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to create backup", e)
-            AppLogger.e("Backup failed: ${e.message}")
-            return null
-        }
+    fun writeBackup(context: Context, uri: Uri): Boolean = try {
+        val json = backupJson(context)
+        context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(json.toByteArray()) }
+            ?: throw java.io.IOException("Could not open $uri")
+        AppLogger.i("Backup written")
+        true
+    } catch (e: Exception) {
+        Log.e(TAG, "Failed to write backup", e)
+        AppLogger.e("Backup failed: ${e.message}")
+        false
     }
-    
+
+    /** Suggested file name for a manual backup, e.g. walley-backup-2026-12-01.json. */
+    fun suggestedFileName(): String =
+        "walley-backup-" + SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) + ".json"
+
     /**
      * Restores app data from a backup file.
      * 
@@ -135,40 +116,6 @@ object BackupManager {
             timeRules = timeRules,
             settings = settings
         )
-    }
-    
-    private fun saveToDownloads(context: Context, filename: String, content: String): Uri? {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            // Android 10+ use MediaStore
-            val contentValues = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, filename)
-                put(MediaStore.Downloads.MIME_TYPE, "application/json")
-                put(MediaStore.Downloads.IS_PENDING, 1)
-            }
-            
-            val uri = context.contentResolver.insert(
-                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                contentValues
-            ) ?: return null
-            
-            context.contentResolver.openOutputStream(uri)?.use { stream ->
-                stream.write(content.toByteArray())
-            }
-            
-            contentValues.clear()
-            contentValues.put(MediaStore.Downloads.IS_PENDING, 0)
-            context.contentResolver.update(uri, contentValues, null, null)
-            
-            uri
-        } else {
-            // Legacy storage
-            val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-            val file = File(downloadsDir, filename)
-            FileOutputStream(file).use { stream ->
-                stream.write(content.toByteArray())
-            }
-            Uri.fromFile(file)
-        }
     }
     
     private class ParsedBackup(

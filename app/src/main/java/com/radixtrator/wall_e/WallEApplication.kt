@@ -28,6 +28,9 @@ class WallEApplication : Application() {
         // Apply dynamic colors (Material You) on Android 12+
         // This makes the app's colors adapt to the user's wallpaper/system theme
         DynamicColors.applyToActivitiesIfAvailable(this)
+
+        // Keep the user's backup file current whenever albums, rules or settings change.
+        AutoBackup.watchForChanges(this)
         
         AppLogger.i("App initialization complete")
     }

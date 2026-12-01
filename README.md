@@ -34,6 +34,26 @@ Every feature is free. There is no paid tier, no ads, no analytics, and no accou
 - Backup and restore everything to a JSON file
 - Multi-display aware, so both screens of a foldable stay in sync
 
+## Install
+
+[![Get it on Obtainium](https://img.shields.io/badge/Obtainium-Get%20it-7C4DFF?style=for-the-badge)](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.radixtrator.wall_e%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FRadixtrator%2FWall-E%22%2C%22author%22%3A%22Radixtrator%22%2C%22name%22%3A%22Walley%22%7D)
+[![Latest release](https://img.shields.io/github/v/release/Radixtrator/Wall-E?style=for-the-badge)](https://github.com/Radixtrator/Wall-E/releases/latest)
+
+- **Obtainium (recommended):** tap the badge on your phone. Obtainium adds Walley and installs
+  every new release automatically. Or add `https://github.com/Radixtrator/Wall-E` in Obtainium by hand.
+- **Manually:** download the `walley-x.y.z.apk` asset from the
+  [latest release](https://github.com/Radixtrator/Wall-E/releases/latest).
+
+Every release is signed with the same key, so updates install over the previous version.
+
+### Keeping your setup across reinstalls
+
+Settings → **Backup & restore** saves your albums, rules and settings to a file. Turn on
+**Automatic backup** and pick a folder (one that survives an uninstall, like Documents or a synced
+cloud folder) and Walley keeps that file up to date. After reinstalling, open the Albums tab and tap
+**Restore from backup**. Android doesn't let a reinstalled app keep access to photos, so open each
+album afterwards and tap **Reconnect folder** (or add the photos again).
+
 ## Privacy
 
 Walley does not have a backend. Nothing is uploaded, because there is nowhere to upload it to.
@@ -78,7 +98,32 @@ succeeds and produces an unsigned APK.
 ```bash
 keytool -genkeypair -v -keystore walley-release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias walley
 cp keystore.properties.example keystore.properties   # then fill it in
-./gradlew bundleRelease
+./gradlew assembleRelease -PversionName=1.2.3 -PversionCode=10203
+```
+
+### Releases (GitHub Actions)
+
+`.github/workflows/ci.yml` runs tests, lint and a debug build on every push to `main` and every
+pull request. `.github/workflows/release.yml` publishes a signed APK whenever a `vX.Y.Z` tag is
+pushed. The version name comes from the tag and the version code is `X*10000 + Y*100 + Z`.
+
+One-time setup: add these repository secrets (Settings → Secrets and variables → Actions):
+
+| Secret | Value |
+|---|---|
+| `KEYSTORE_BASE64` | `base64 -w0 walley-release.jks` |
+| `KEYSTORE_PASSWORD` | the keystore password |
+| `KEY_ALIAS` | `walley` |
+| `KEY_PASSWORD` | the key password |
+
+Keep the `.jks` file and its passwords somewhere safe. If they're lost, existing installs can't be
+updated and everyone has to uninstall and reinstall.
+
+To publish a release:
+
+```bash
+git tag v1.2.3
+git push origin v1.2.3
 ```
 
 ### Checks

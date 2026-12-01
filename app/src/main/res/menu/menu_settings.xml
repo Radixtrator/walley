@@ -3,18 +3,6 @@
     xmlns:app="http://schemas.android.com/apk/res-auto">
     
     <item
-        android:id="@+id/action_backup"
-        android:title="@string/action_backup"
-        android:icon="@android:drawable/ic_menu_upload"
-        app:showAsAction="never" />
-    
-    <item
-        android:id="@+id/action_restore"
-        android:title="@string/action_restore"
-        android:icon="@android:drawable/ic_menu_revert"
-        app:showAsAction="never" />
-    
-    <item
         android:id="@+id/action_logs"
         android:title="@string/action_logs"
         app:showAsAction="never" />

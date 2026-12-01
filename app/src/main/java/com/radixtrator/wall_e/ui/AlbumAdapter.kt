@@ -29,7 +29,10 @@ class AlbumAdapter(
 
     override fun getItemCount(): Int = albums.size
 
-    fun updateAlbums(newAlbums: List<Album>?) {
+    private var needsAccess: Set<Long> = emptySet()
+
+    fun updateAlbums(newAlbums: List<Album>?, needsAccess: Set<Long> = emptySet()) {
+        this.needsAccess = needsAccess
         this.albums.clear()
         if (newAlbums != null) {
             this.albums.addAll(newAlbums)
@@ -47,8 +50,20 @@ class AlbumAdapter(
             
             // Show image count
             val imageCount = album.imageUris.size
-            binding.albumImageCount.text = binding.root.resources
-                .getQuantityString(R.plurals.image_count, imageCount, imageCount)
+            val res = binding.root.resources
+            val countText = res.getQuantityString(R.plurals.image_count, imageCount, imageCount)
+            binding.albumImageCount.text = if (album.id in needsAccess) {
+                "$countText · ${res.getString(R.string.needs_access)}"
+            } else {
+                countText
+            }
+            binding.albumImageCount.setTextColor(
+                com.google.android.material.color.MaterialColors.getColor(
+                    binding.albumImageCount,
+                    if (album.id in needsAccess) androidx.appcompat.R.attr.colorError
+                    else com.google.android.material.R.attr.colorOnSurfaceVariant
+                )
+            )
             
             // Show slideshow status
             if (album.isInSlideshow) {

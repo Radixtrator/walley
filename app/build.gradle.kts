@@ -24,8 +24,10 @@ android {
         applicationId = "com.radixtrator.wall_e"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        // Release CI passes these from the git tag (v1.2.3 → versionName 1.2.3, versionCode 10203),
+        // so Obtainium sees the same version in the APK as on the GitHub release.
+        versionCode = (findProperty("versionCode") as String?)?.toInt() ?: 1
+        versionName = (findProperty("versionName") as String?) ?: "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

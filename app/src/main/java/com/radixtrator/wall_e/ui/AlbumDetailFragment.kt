@@ -177,10 +177,66 @@ class AlbumDetailFragment : Fragment() {
                 binding.refreshAlbumButton.visibility = if (album.folderUri != null) View.VISIBLE else View.GONE
                 imageAdapter.updateImages(album.imageUris)
                 updateEmptyState(album.imageUris.isEmpty())
+                updateAccessBanner(album)
             } else {
                 // Album was deleted (or restored away); leave the screen.
                 parentFragmentManager.popBackStack()
             }
+        }
+    }
+
+    /**
+     * After a reinstall the album still lists its photos, but this install has no access to them.
+     * Say so, and offer the one fix that works: pick the folder again (or drop the dead entries).
+     */
+    private fun updateAccessBanner(album: com.radixtrator.wall_e.data.Album) {
+        val unreadable = com.radixtrator.wall_e.PhotoAccess.unreadable(
+            album, com.radixtrator.wall_e.PhotoAccess.grantedRoots(requireContext())
+        )
+        binding.accessBanner.visibility = if (unreadable.isEmpty()) View.GONE else View.VISIBLE
+        if (unreadable.isEmpty()) return
+
+        val oldFolder = album.folderUri
+        if (oldFolder != null && unreadable.any { it.startsWith("$oldFolder/document/") }) {
+            binding.accessBannerText.setText(R.string.reconnect_banner_folder)
+            binding.accessBannerButton.setText(R.string.reconnect_folder)
+            binding.accessBannerButton.setOnClickListener { reconnectFolderLauncher.launch(null) }
+        } else {
+            binding.accessBannerText.text =
+                resources.getQuantityString(R.plurals.reconnect_banner_images, unreadable.size, unreadable.size)
+            binding.accessBannerButton.setText(R.string.remove_unreadable)
+            binding.accessBannerButton.setOnClickListener {
+                val dead = unreadable.toSet()
+                val keep = albumViewModel.getAlbumById(albumId)?.imageUris.orEmpty().filterNot { it in dead }
+                albumViewModel.refreshAlbumImages(albumId, keep)
+                showMessage(getString(R.string.unreadable_removed))
+            }
+        }
+    }
+
+    // Re-pick the album's folder after a reinstall. The new grant usually covers the very same
+    // URIs; either way the folder's photos are rescanned and swapped in for the old entries.
+    private val reconnectFolderLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri: Uri? ->
+        uri ?: return@registerForActivityResult
+        try {
+            requireContext().contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (e: SecurityException) {
+            showMessage(getString(R.string.folder_read_error))
+            return@registerForActivityResult
+        }
+        val oldFolder = albumViewModel.getAlbumById(albumId)?.folderUri
+        albumViewModel.setAlbumFolderUri(albumId, uri.toString())
+        val context = requireContext().applicationContext
+        runFolderTask {
+            val scanned = scanFolder(context, uri)
+            val current = albumViewModel.getAlbumById(albumId)?.imageUris.orEmpty()
+            val kept = current.filterNot { u ->
+                (oldFolder != null && u.startsWith("$oldFolder/document/")) || u.startsWith("$uri/document/")
+            }
+            albumViewModel.refreshAlbumImages(albumId, kept + scanned)
+            showMessage(resources.getQuantityString(R.plurals.images_refreshed, scanned.size, scanned.size))
         }
     }
 

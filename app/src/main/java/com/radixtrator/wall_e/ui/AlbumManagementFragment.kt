@@ -66,9 +66,11 @@ class AlbumManagementFragment : Fragment() {
             adapter = albumAdapter
         }
 
-        albumViewModel.albums.observe(viewLifecycleOwner) { albums ->
-            albumAdapter.updateAlbums(albums)
-            updateEmptyState(albums.isEmpty())
+        albumViewModel.albums.observe(viewLifecycleOwner) { albums -> showAlbums(albums) }
+
+        // After a reinstall the first thing to do is usually to bring the old setup back.
+        binding.restoreBackupButton.setOnClickListener {
+            confirmRestore { restoreFilePicker.launch(BACKUP_MIME_TYPES) }
         }
 
         binding.addAlbumFab.setOnClickListener {
@@ -78,6 +80,25 @@ class AlbumManagementFragment : Fragment() {
         binding.createFirstAlbumButton.setOnClickListener {
             showAddAlbumDialog()
         }
+    }
+
+    private val restoreFilePicker = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri -> uri?.let { restoreFromBackup(it, binding.root) } }
+
+    private fun showAlbums(albums: List<com.radixtrator.wall_e.data.Album>) {
+        // Flag albums whose photos this install can't open (typically after a reinstall).
+        val roots = com.radixtrator.wall_e.PhotoAccess.grantedRoots(requireContext())
+        val needAccess = albums.filter { com.radixtrator.wall_e.PhotoAccess.needsAccess(it, roots) }
+            .map { it.id }.toSet()
+        albumAdapter.updateAlbums(albums, needAccess)
+        updateEmptyState(albums.isEmpty())
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Access may have been restored in an album's detail screen.
+        albumViewModel.albums.value?.let { showAlbums(it) }
     }
 
     private fun showAddAlbumDialog() {

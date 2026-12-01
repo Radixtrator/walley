@@ -20,14 +20,12 @@ import androidx.core.view.MenuHost
 import androidx.core.view.MenuProvider
 import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.Fragment
-import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.Lifecycle
 import com.bumptech.glide.Glide
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.snackbar.Snackbar
 import com.radixtrator.wall_e.AboutActivity
-import com.radixtrator.wall_e.AutomationSync
+import com.radixtrator.wall_e.AutoBackup
 import com.radixtrator.wall_e.BackupManager
 import com.radixtrator.wall_e.LogViewerActivity
 import com.radixtrator.wall_e.OnboardingActivity
@@ -41,24 +39,28 @@ class SettingsFragment : Fragment() {
 
     private var isLoadingSettings = false
 
-    private val albumViewModel: AlbumViewModel by activityViewModels {
-        AlbumViewModelFactory(requireActivity().application)
-    }
-    private val locationRuleViewModel: LocationRuleViewModel by activityViewModels {
-        LocationRuleViewModelFactory(requireActivity().application)
-    }
-    private val timeRuleViewModel: TimeRuleViewModel by activityViewModels {
-        TimeRuleViewModelFactory(requireActivity().application)
-    }
-
     private val settingsPrefs
         get() = requireContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    // File picker for restore
     private val restoreFilePicker = registerForActivityResult(
-        ActivityResultContracts.GetContent()
+        ActivityResultContracts.OpenDocument()
+    ) { uri -> uri?.let { restoreFromBackup(it, binding.root) } }
+
+    private val backupFileCreator = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri -> uri?.let { performBackup(it) } }
+
+    private val autoBackupFolderPicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
-        uri?.let { performRestore(it) }
+        if (uri != null) {
+            try {
+                AutoBackup.enable(requireContext(), uri)
+            } catch (e: SecurityException) {
+                showSnackbar(getString(R.string.folder_read_error))
+            }
+        }
+        updateAutoBackupRow()
     }
 
     /** Preset chip id → (value, unit) where unit is 0=seconds, 1=minutes, 2=hours. */
@@ -105,7 +107,67 @@ class SettingsFragment : Fragment() {
 
         setupIntervalControls()
         loadSettings()
+        setupBackupSection()
     }
+
+    // ---- Backup & restore -------------------------------------------------------------------
+
+    // Refreshes the automatic backup summary when a backup finishes in the background.
+    private val autoBackupStatusListener =
+        android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> updateAutoBackupRow() }
+
+    private fun setupBackupSection() {
+        AutoBackup.registerStatusListener(requireContext(), autoBackupStatusListener)
+        binding.backupNowRow.setOnClickListener {
+            backupFileCreator.launch(BackupManager.suggestedFileName())
+        }
+        binding.restoreRow.setOnClickListener {
+            confirmRestore { restoreFilePicker.launch(BACKUP_MIME_TYPES) }
+        }
+        // The switch reflects whether a folder is set; tapping asks for one or turns it off.
+        binding.autoBackupRow.setOnClickListener { toggleAutoBackup() }
+        binding.autoBackupSwitch.setOnClickListener { toggleAutoBackup() }
+        updateAutoBackupRow()
+    }
+
+    private fun toggleAutoBackup() {
+        if (AutoBackup.isEnabled(requireContext())) {
+            AutoBackup.disable(requireContext())
+            updateAutoBackupRow()
+        } else {
+            showSnackbar(getString(R.string.auto_backup_folder_hint))
+            autoBackupFolderPicker.launch(null)
+        }
+    }
+
+    private fun updateAutoBackupRow() {
+        val binding = _binding ?: return
+        val context = requireContext()
+        val folder = AutoBackup.folder(context)
+        binding.autoBackupSwitch.isChecked = folder != null
+        binding.autoBackupSummary.text = when {
+            folder == null -> getString(R.string.setting_auto_backup_off)
+            AutoBackup.lastError(context) != null -> getString(R.string.setting_auto_backup_error)
+            else -> {
+                val last = AutoBackup.lastSuccess(context)
+                val whenText = if (last > 0) {
+                    getString(
+                        R.string.setting_auto_backup_last,
+                        DateUtils.getRelativeTimeSpanString(last, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
+                    )
+                } else {
+                    getString(R.string.setting_auto_backup_pending)
+                }
+                getString(R.string.setting_auto_backup_on, folderName(folder), whenText)
+            }
+        }
+    }
+
+    /** "Documents" rather than "primary:Documents". */
+    private fun folderName(tree: Uri): String =
+        runCatching { android.provider.DocumentsContract.getTreeDocumentId(tree) }
+            .getOrNull()?.substringAfterLast(':')?.substringAfterLast('/')?.ifBlank { null }
+            ?: tree.lastPathSegment ?: tree.toString()
 
     private fun bindSwitchRow(row: View, switch: MaterialSwitch) {
         row.setOnClickListener { switch.toggle() }
@@ -231,21 +293,6 @@ class SettingsFragment : Fragment() {
 
             override fun onMenuItemSelected(menuItem: MenuItem): Boolean {
                 return when (menuItem.itemId) {
-                    R.id.action_backup -> {
-                        performBackup()
-                        true
-                    }
-                    R.id.action_restore -> {
-                        MaterialAlertDialogBuilder(requireContext())
-                            .setTitle(R.string.restore_backup_title)
-                            .setMessage(R.string.restore_backup_body)
-                            .setPositiveButton(R.string.restore_backup_confirm) { _, _ ->
-                                restoreFilePicker.launch("application/json")
-                            }
-                            .setNegativeButton(R.string.cancel, null)
-                            .show()
-                        true
-                    }
                     R.id.action_logs -> {
                         startActivity(Intent(requireContext(), LogViewerActivity::class.java))
                         true
@@ -265,43 +312,12 @@ class SettingsFragment : Fragment() {
         }, viewLifecycleOwner, Lifecycle.State.RESUMED)
     }
 
-    private fun performBackup() {
-        val uri = BackupManager.createBackup(requireContext())
-        if (uri == null) {
+    private fun performBackup(uri: Uri) {
+        if (!BackupManager.writeBackup(requireContext(), uri)) {
             showSnackbar(getString(R.string.backup_failed))
             return
         }
-        val snackbar = Snackbar.make(binding.root, R.string.backup_saved, Snackbar.LENGTH_LONG)
-        val open = Intent(Intent.ACTION_VIEW)
-            .setDataAndType(uri, "application/json")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        snackbar.setAction(R.string.open) {
-            try {
-                startActivity(open)
-            } catch (e: Exception) {
-                showSnackbar(getString(R.string.about_no_app_for_link))
-            }
-        }
-        snackbar.show()
-    }
-
-    private fun performRestore(uri: Uri) {
-        when (val result = BackupManager.restoreBackup(requireContext(), uri)) {
-            is BackupManager.RestoreResult.Success -> {
-                val rules = result.locationRuleCount + result.timeRuleCount
-                showSnackbar(
-                    resources.getQuantityString(R.plurals.restore_done_albums, result.albumCount, result.albumCount) +
-                        ", " + resources.getQuantityString(R.plurals.restore_done_rules, rules, rules)
-                )
-                // The ViewModels must re-read storage before anything is set up from them.
-                albumViewModel.reload()
-                locationRuleViewModel.reload()
-                timeRuleViewModel.reload()
-                loadSettings()
-                AutomationSync.resync(requireContext())
-            }
-            is BackupManager.RestoreResult.Error -> showSnackbar(result.message)
-        }
+        showSnackbar(getString(R.string.backup_saved))
     }
 
     private fun showSnackbar(message: String) {
@@ -372,6 +388,9 @@ class SettingsFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
+        // A restore from the Albums tab may have changed settings while this tab was hidden.
+        loadSettings()
+        updateAutoBackupRow()
         setupCurrentWallpaperBanner()
         checkWallpaper()
     }
@@ -383,6 +402,7 @@ class SettingsFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        AutoBackup.unregisterStatusListener(requireContext(), autoBackupStatusListener)
         super.onDestroyView()
         _binding = null
     }
