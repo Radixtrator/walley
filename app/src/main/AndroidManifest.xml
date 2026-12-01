@@ -61,12 +61,20 @@
             android:enabled="true"
             android:exported="false" />
 
+        <!--
+            Re-arms the schedule and geofences after a reboot, an app update, or location being
+            switched back on. All of these are sent by the system, which can reach a receiver
+            that is not exported, so no other app can trigger it.
+        -->
         <receiver
             android:name=".BootReceiver"
             android:enabled="true"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.location.PROVIDERS_CHANGED" />
+                <action android:name="android.location.MODE_CHANGED" />
             </intent-filter>
         </receiver>
 

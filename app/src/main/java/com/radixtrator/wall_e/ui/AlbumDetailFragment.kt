@@ -116,9 +116,11 @@ class AlbumDetailFragment : Fragment() {
                     folderUri,
                     Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
+                // Remember the folder this replaces, so its photos can be swapped out.
+                val oldFolder = albumViewModel.getAlbumById(albumId)?.folderUri
                 // Save folder URI for future refreshes
                 albumViewModel.setAlbumFolderUri(albumId, folderUri.toString())
-                loadImagesFromFolder(folderUri)
+                loadImagesFromFolder(folderUri, oldFolder)
             } catch (e: SecurityException) {
                 Log.w(TAG, "Could not persist access to folder $folderUri", e)
                 showMessage(getString(R.string.folder_read_error))
@@ -152,7 +154,7 @@ class AlbumDetailFragment : Fragment() {
             setupClickListeners()
         } catch (e: Exception) {
             Log.e(TAG, "Error in onViewCreated", e)
-            showMessage("Error loading album: ${e.message}")
+            showMessage(getString(R.string.album_load_error, e.message.orEmpty()))
         }
     }
 
@@ -361,12 +363,22 @@ class AlbumDetailFragment : Fragment() {
         binding.addImagesFab.isEnabled = !busy
     }
 
-    private fun loadImagesFromFolder(folderUri: Uri) {
+    /**
+     * Links [folderUri] to the album: its photos replace those of the previously linked folder
+     * ([oldFolder]), while photos added one by one are kept. (Linking a different folder used
+     * to append, leaving the old folder's photos in the album for good.)
+     */
+    private fun loadImagesFromFolder(folderUri: Uri, oldFolder: String?) {
         val context = requireContext().applicationContext
         runFolderTask {
             val imageUris = scanFolder(context, folderUri)
+            val current = albumViewModel.getAlbumById(albumId)?.imageUris.orEmpty()
+            val kept = current.filterNot { uri ->
+                (oldFolder != null && uri.startsWith("$oldFolder/document/")) ||
+                    uri.startsWith("$folderUri/document/")
+            }
+            albumViewModel.refreshAlbumImages(albumId, kept + imageUris)
             if (imageUris.isNotEmpty()) {
-                albumViewModel.addImagesToAlbum(albumId, imageUris)
                 showMessage(resources.getQuantityString(R.plurals.images_added, imageUris.size, imageUris.size))
             } else {
                 showMessage(getString(R.string.no_images_in_folder))
@@ -406,7 +418,7 @@ class AlbumDetailFragment : Fragment() {
 
         val density = resources.displayMetrics.density
         val skipCheckBox = com.google.android.material.checkbox.MaterialCheckBox(requireContext()).apply {
-            text = "Don't ask again for 24 hours"
+            setText(R.string.image_remove_skip_confirm)
         }
         val container = android.widget.FrameLayout(requireContext()).apply {
             setPadding((20 * density).toInt(), (8 * density).toInt(), (20 * density).toInt(), 0)
@@ -414,10 +426,10 @@ class AlbumDetailFragment : Fragment() {
         }
 
         MaterialAlertDialogBuilder(requireContext())
-            .setTitle("Remove image?")
-            .setMessage("It will be removed from this album. The photo itself stays on your device.")
+            .setTitle(R.string.image_remove_title)
+            .setMessage(R.string.image_remove_body)
             .setView(container)
-            .setPositiveButton("Remove") { _, _ ->
+            .setPositiveButton(R.string.image_remove_confirm) { _, _ ->
                 if (skipCheckBox.isChecked) {
                     prefs.edit()
                         .putLong(KEY_SKIP_DELETE_CONFIRM_UNTIL, System.currentTimeMillis() + SKIP_CONFIRM_DURATION_MS)
@@ -425,7 +437,7 @@ class AlbumDetailFragment : Fragment() {
                 }
                 removeImageWithUndo(imageUri)
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(R.string.cancel, null)
             .show()
     }
 
@@ -433,9 +445,12 @@ class AlbumDetailFragment : Fragment() {
     private fun removeImageWithUndo(imageUri: String) {
         val index = albumViewModel.getAlbumById(albumId)?.imageUris?.indexOf(imageUri) ?: -1
         albumViewModel.removeImageFromAlbum(albumId, imageUri)
-        com.google.android.material.snackbar.Snackbar
-            .make(binding.root, "Image removed", com.google.android.material.snackbar.Snackbar.LENGTH_LONG)
-            .setAction("Undo") { albumViewModel.insertImage(albumId, imageUri, index) }
+        val binding = _binding ?: return
+        Snackbar.make(binding.root, R.string.image_removed, Snackbar.LENGTH_LONG)
+            .setAnchorView(binding.addImagesFab.takeIf { it.isShown })
+            // The photo's read grant is only released minutes later (see UriGrants), so Undo
+            // can always put it back.
+            .setAction(R.string.undo) { albumViewModel.insertImage(albumId, imageUri, index) }
             .show()
     }
 

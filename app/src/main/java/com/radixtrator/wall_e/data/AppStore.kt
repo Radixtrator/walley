@@ -41,6 +41,11 @@ object AppStore {
         readAlbums(context) ?: emptyList()
     }
 
+    /** Like [loadAlbums], but null when the stored albums exist and cannot be read. */
+    fun loadAlbumsOrNull(context: Context): List<Album>? = synchronized(lock) {
+        readAlbums(context)
+    }
+
     /**
      * Applies [transform] to the stored albums and saves the result.
      * Returns the saved list, or null when the stored JSON is unreadable (nothing is written,

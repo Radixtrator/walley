@@ -20,6 +20,7 @@ object PermissionsManager {
 
     private const val PREFS_NAME = "permission_prefs"
     private const val KEY_REQUESTED_PREFIX = "requested_"
+    private const val KEY_PRECISE_REQUESTED = "requested_precise_location"
 
     /**
      * The permissions this app can ask for. Note that reading images is deliberately absent:
@@ -54,7 +55,8 @@ object PermissionsManager {
 
     /**
      * True when the permission is usable. For [AppPermission.LOCATION_FOREGROUND] either fine or
-     * coarse access is enough — geofences work with coarse, just less precisely.
+     * coarse access counts here (enough for the map's "my location"); location rules need more,
+     * see [canRunLocationRules].
      */
     fun isGranted(context: Context, permission: AppPermission): Boolean {
         if (!isApplicable(permission)) return true
@@ -65,17 +67,26 @@ object PermissionsManager {
         ContextCompat.checkSelfPermission(context, manifestPermission) ==
             PackageManager.PERMISSION_GRANTED
 
-    /** True once precise location has been granted, which geofencing strongly prefers. */
+    /** True once precise location has been granted, which the geofencing API requires. */
     fun hasFineLocation(context: Context): Boolean =
         isGranted(context, Manifest.permission.ACCESS_FINE_LOCATION)
 
     /**
-     * Everything geofencing needs: foreground location, plus background location on Android 10+
-     * where it became a separate grant.
+     * Everything geofencing needs: *precise* foreground location (Play services refuses to add
+     * geofences with only "Approximate" access), plus background location on Android 10+ where
+     * it became a separate grant.
      */
     fun canRunLocationRules(context: Context): Boolean =
-        isGranted(context, AppPermission.LOCATION_FOREGROUND) &&
+        hasFineLocation(context) &&
             isGranted(context, AppPermission.LOCATION_BACKGROUND)
+
+    /** Records that we have asked to upgrade "Approximate" location to "Precise". */
+    fun markPreciseRequested(context: Context) {
+        prefs(context).edit().putBoolean(KEY_PRECISE_REQUESTED, true).apply()
+    }
+
+    fun wasPreciseRequested(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_PRECISE_REQUESTED, false)
 
     /** Records that we have shown the system dialog for a permission at least once. */
     fun markRequested(context: Context, permission: AppPermission) {

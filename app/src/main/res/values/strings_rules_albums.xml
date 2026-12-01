@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Strings for location rules, the map picker and the album screen. -->
+<resources>
+
+    <!-- Precise location (geofencing does not work with "Approximate") -->
+    <string name="permission_precise_location_title">Precise location needed</string>
+    <string name="permission_precise_location_body">Location rules only work with precise location: with “Approximate” location Android cannot tell when you arrive at or leave a place. On the next screen, choose “Precise”.</string>
+    <string name="permission_precise_location_required">Location rules need precise location. Turn on “Use precise location” for Walley.</string>
+
+    <!-- Map location picker -->
+    <string name="map_search_hint">Search location or address</string>
+    <string name="map_my_location">My location</string>
+    <string name="map_crosshair_description">Selected spot, at the centre of the map</string>
+    <string name="map_no_location_selected">No location selected yet. Move the map, search, or use My location.</string>
+    <string name="map_trigger_radius">Trigger radius</string>
+    <string name="map_radius_unit">meters</string>
+    <string name="map_radius_about_m">about %1$d m</string>
+    <string name="map_radius_about_km">about %1$.1f km</string>
+    <string name="map_radius_minimum">Minimum is %1$d m</string>
+    <string name="map_radius_100m">100 m</string>
+    <string name="map_radius_250m">250 m</string>
+    <string name="map_radius_500m">500 m</string>
+    <string name="map_radius_1km">1 km</string>
+    <string name="map_radius_2km">2 km</string>
+    <string name="map_select_location">Select this location</string>
+    <string name="map_location_not_found">Location not found</string>
+    <string name="map_search_failed">Search failed. Check your connection.</string>
+    <string name="map_location_unavailable">Your location isn’t available right now. Move the map to choose a place.</string>
+    <string name="map_location_permission_denied">Without location access, move the map or search to choose a place.</string>
+
+    <!-- Album detail -->
+    <string name="album_load_error">Error loading album: %1$s</string>
+    <string name="image_remove_title">Remove image?</string>
+    <string name="image_remove_body">It will be removed from this album. The photo itself stays on your device.</string>
+    <string name="image_remove_confirm">Remove</string>
+    <string name="image_remove_skip_confirm">Don’t ask again for 24 hours</string>
+    <string name="image_removed">Image removed</string>
+
+</resources>
