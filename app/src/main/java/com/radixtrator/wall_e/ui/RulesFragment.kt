@@ -46,7 +46,11 @@ class RulesFragment : Fragment(),
     private val locationPermissionFlow = LocationPermissionFlow(
         caller = this,
         activityProvider = { requireActivity() },
-        onGranted = { setupGeofences() },
+        // Access was just (re)granted: whatever was registered before may be gone, so re-add all.
+        onGranted = {
+            setupGeofences(forceReRegister = true)
+            updateLocationPermissionBanner()
+        },
         onDenied = { message -> showSnackbar(message) }
     )
 
@@ -101,8 +105,7 @@ class RulesFragment : Fragment(),
         }
         binding.grantLocationButton.setOnClickListener { locationPermissionFlow.request() }
 
-        // Re-register geofences if permission already exists; never prompts on screen load.
-        manageLocationService()
+        // Geofences are re-armed in onResume (never prompting on screen load).
         manageTimeRules()
 
         setupAddRuleFab()
@@ -200,8 +203,9 @@ class RulesFragment : Fragment(),
         }
     }
 
-    private fun setupGeofences() {
-        GeofenceManager(requireContext()).setupGeofences(locationRuleViewModel.getAllLocationRules())
+    private fun setupGeofences(forceReRegister: Boolean = false) {
+        val context = context ?: return
+        GeofenceManager(context).setupGeofences(locationRuleViewModel.getAllLocationRules(), forceReRegister)
     }
 
     /**
@@ -216,9 +220,14 @@ class RulesFragment : Fragment(),
 
         if (!hasEnabledRules) {
             GeofenceManager(requireContext()).removeAllGeofences()
-        } else when {
-            PermissionsManager.canRunLocationRules(requireContext()) -> setupGeofences()
-            userInitiated -> locationPermissionFlow.request()
+        } else if (PermissionsManager.canRunLocationRules(requireContext())) {
+            // Only changed geofences are touched, so this is safe to run on every resume.
+            setupGeofences()
+        } else {
+            // Play services drops geofences without (precise, background) location access;
+            // make sure they are all added again once access is back.
+            GeofenceManager.forgetRegistered(requireContext())
+            if (userInitiated) locationPermissionFlow.request()
             // Otherwise stay silent; the banner explains what is missing.
         }
         updateLocationPermissionBanner()
@@ -226,7 +235,8 @@ class RulesFragment : Fragment(),
 
     /**
      * Shows an inline prompt when rules are switched on but cannot run for want of permission,
-     * so the feature never fails silently.
+     * so the feature never fails silently. "Approximate" location counts as missing: geofencing
+     * needs precise location, and the banner's button walks the user through upgrading it.
      */
     private fun updateLocationPermissionBanner() {
         val binding = _binding ?: return
@@ -238,7 +248,8 @@ class RulesFragment : Fragment(),
     override fun onResume() {
         super.onResume()
         // The user may have changed permissions in system settings, or restored a backup.
-        updateLocationPermissionBanner()
+        // Never prompts here; it only re-arms geofences if access now exists.
+        manageLocationService()
         setupRulePriority()
     }
 

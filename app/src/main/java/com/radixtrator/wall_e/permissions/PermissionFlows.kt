@@ -1,5 +1,6 @@
 package com.radixtrator.wall_e.permissions
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import androidx.activity.result.ActivityResultCaller
@@ -85,10 +86,13 @@ class LocationPermissionFlow(
     ) { results ->
         val activity = activityProvider()
         PermissionsManager.markRequested(activity, AppPermission.LOCATION_FOREGROUND)
-        if (results.values.any { it }) {
-            requestBackgroundIfNeeded()
-        } else {
-            onDenied(activity.getString(R.string.permission_location_required))
+        PermissionsManager.markPreciseRequested(activity)
+        when {
+            // Geofencing only works with precise location, so "Approximate" is not enough.
+            PermissionsManager.hasFineLocation(activity) -> requestBackgroundIfNeeded()
+            results.values.any { it } ->
+                onDenied(activity.getString(R.string.permission_precise_location_required))
+            else -> onDenied(activity.getString(R.string.permission_location_required))
         }
     }
 
@@ -112,11 +116,39 @@ class LocationPermissionFlow(
             return
         }
 
-        if (PermissionsManager.isGranted(context, AppPermission.LOCATION_FOREGROUND)) {
-            requestBackgroundIfNeeded()
-        } else {
-            requestForeground()
+        when {
+            PermissionsManager.hasFineLocation(context) -> requestBackgroundIfNeeded()
+            // Only "Approximate" was granted: ask to upgrade to precise.
+            PermissionsManager.isGranted(context, AppPermission.LOCATION_FOREGROUND) -> requestPrecise()
+            else -> requestForeground()
         }
+    }
+
+    /**
+     * Asks to upgrade "Approximate" location to "Precise". On Android 12+ that means requesting
+     * fine and coarse together again, which shows the system's upgrade dialog.
+     */
+    private fun requestPrecise() {
+        val activity = activityProvider()
+        val showRationale = ActivityCompat.shouldShowRequestPermissionRationale(
+            activity, Manifest.permission.ACCESS_FINE_LOCATION
+        )
+        if (PermissionsManager.wasPreciseRequested(activity) && !showRationale) {
+            // The system will not show the dialog again; precise has to be switched on in settings.
+            showSettingsDialog(R.string.permission_precise_location_required)
+            return
+        }
+
+        MaterialAlertDialogBuilder(activity)
+            .setTitle(R.string.permission_precise_location_title)
+            .setMessage(R.string.permission_precise_location_body)
+            .setPositiveButton(R.string.permission_continue) { _, _ ->
+                foregroundLauncher.launch(AppPermission.LOCATION_FOREGROUND.manifestPermissions)
+            }
+            .setNegativeButton(R.string.permission_not_now) { _, _ ->
+                onDenied(activity.getString(R.string.permission_precise_location_required))
+            }
+            .show()
     }
 
     private fun requestForeground() {
@@ -191,7 +223,7 @@ class LocationPermissionFlow(
             .show()
     }
 
-    private fun showSettingsDialog() {
+    private fun showSettingsDialog(deniedMessage: Int = R.string.permission_location_required) {
         val activity = activityProvider()
         MaterialAlertDialogBuilder(activity)
             .setTitle(R.string.permission_denied_forever_title)
@@ -200,7 +232,7 @@ class LocationPermissionFlow(
                 PermissionsManager.openAppSettings(activity)
             }
             .setNegativeButton(R.string.cancel) { _, _ ->
-                onDenied(activity.getString(R.string.permission_location_required))
+                onDenied(activity.getString(deniedMessage))
             }
             .show()
     }

@@ -1,10 +1,8 @@
 package com.radixtrator.wall_e
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Color
 import android.location.Geocoder
 import android.os.Bundle
@@ -12,17 +10,22 @@ import android.os.Handler
 import android.os.Looper
 import android.preference.PreferenceManager
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
+import androidx.core.app.ActivityCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationServices
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.radixtrator.wall_e.databinding.ActivityMapBinding
+import com.radixtrator.wall_e.permissions.PermissionsManager
+import com.radixtrator.wall_e.permissions.PermissionsManager.AppPermission
 import org.osmdroid.config.Configuration
 import org.osmdroid.events.MapListener
 import org.osmdroid.events.ScrollEvent
@@ -37,6 +40,14 @@ import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.Executors
 
+/**
+ * Picks the centre and radius for a location rule.
+ *
+ * Never asks for location on open: if access already exists the map starts at the last known
+ * position, otherwise at a world view with nothing selected. Location is only requested when
+ * the user taps "My location", and the request is recorded with [PermissionsManager] so the
+ * rules screen can still tell "never asked" from "permanently denied".
+ */
 class MapActivity : AppCompatActivity() {
 
     private lateinit var mapView: MapView
@@ -44,8 +55,11 @@ class MapActivity : AppCompatActivity() {
     private lateinit var fusedLocationClient: FusedLocationProviderClient
     private lateinit var myLocationOverlay: MyLocationNewOverlay
     private var radiusCircle: Polygon? = null
-    private var currentRadiusMeters: Float = 100f
-    
+    private var currentRadiusMeters: Float = DEFAULT_RADIUS
+
+    /** False until the user has actually picked a spot (moved the map, searched, or located). */
+    private var locationChosen = false
+
     private val geocoder by lazy { Geocoder(this, Locale.getDefault()) }
     private val geocoderExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -53,21 +67,17 @@ class MapActivity : AppCompatActivity() {
 
     private val locationPermissionRequest = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { permissions ->
-        when {
-            permissions.getOrDefault(Manifest.permission.ACCESS_FINE_LOCATION, false) -> {
-                enableMyLocation()
-            }
-            permissions.getOrDefault(Manifest.permission.ACCESS_COARSE_LOCATION, false) -> {
-                enableMyLocation()
-            }
-            else -> {
-                // No location access granted - show default location
-                mapView.controller.setCenter(GeoPoint(0.0, 0.0))
-            }
+    ) { results ->
+        PermissionsManager.markRequested(this, AppPermission.LOCATION_FOREGROUND)
+        if (results.values.any { it }) {
+            startMyLocation()
+            goToMyLocation()
+        } else {
+            Toast.makeText(this, R.string.map_location_permission_denied, Toast.LENGTH_LONG).show()
         }
     }
 
+    @SuppressLint("ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -92,7 +102,7 @@ class MapActivity : AppCompatActivity() {
             val searchCardParams = binding.searchCard.layoutParams as androidx.constraintlayout.widget.ConstraintLayout.LayoutParams
             searchCardParams.topMargin = insets.top + 16
             binding.searchCard.layoutParams = searchCardParams
-            
+
             // Apply bottom padding to bottom panel content for navigation bar
             binding.bottomPanelContent.setPadding(
                 binding.bottomPanelContent.paddingLeft,
@@ -107,14 +117,19 @@ class MapActivity : AppCompatActivity() {
         mapView = binding.map
         mapView.setTileSource(TileSourceFactory.MAPNIK)
         mapView.setMultiTouchControls(true)
-        mapView.controller.setZoom(15.0)
 
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
 
-        // Set up my location overlay
+        // "My location" dot. Turned on in onResume (only with permission) and off in onPause,
+        // so GPS is never kept running while the picker is in the background.
         myLocationOverlay = MyLocationNewOverlay(GpsMyLocationProvider(this), mapView)
-        myLocationOverlay.enableMyLocation()
         mapView.overlays.add(myLocationOverlay)
+
+        // Panning the map by hand counts as choosing a spot.
+        mapView.setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_MOVE) markChosen()
+            false
+        }
 
         // Set up map scroll listener to update coordinates in real-time
         mapView.addMapListener(object : MapListener {
@@ -131,7 +146,7 @@ class MapActivity : AppCompatActivity() {
 
         // Set up search functionality
         binding.searchEditText.setOnEditorActionListener { textView, actionId, event ->
-            if (actionId == EditorInfo.IME_ACTION_SEARCH || 
+            if (actionId == EditorInfo.IME_ACTION_SEARCH ||
                 (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)) {
                 val query = textView.text.toString().trim()
                 if (query.isNotEmpty()) {
@@ -146,34 +161,32 @@ class MapActivity : AppCompatActivity() {
             }
         }
 
-        // My location button
-        binding.myLocationButton.setOnClickListener {
-            enableMyLocation()
-        }
+        // My location button: the only place this screen asks for location.
+        binding.myLocationButton.setOnClickListener { onMyLocationClicked() }
 
         // Set up radius text input
         binding.radiusInput.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: android.text.Editable?) {
-                val value = s?.toString()?.toFloatOrNull() ?: 100f
-                currentRadiusMeters = value.coerceIn(10f, 50000f) // Min 10m, max 50km
+                val value = s?.toString()?.toFloatOrNull() ?: DEFAULT_RADIUS
+                binding.radiusInputLayout.error =
+                    if (value < MIN_RADIUS) getString(R.string.map_radius_minimum, MIN_RADIUS.toInt()) else null
+                currentRadiusMeters = value.coerceIn(MIN_RADIUS, MAX_RADIUS)
                 updateRadiusDisplayText()
                 updateRadiusCircle()
             }
         })
-        
+
         // Set up preset radius buttons
-        binding.radius50m.setOnClickListener { setRadius(50f) }
         binding.radius100m.setOnClickListener { setRadius(100f) }
         binding.radius250m.setOnClickListener { setRadius(250f) }
         binding.radius500m.setOnClickListener { setRadius(500f) }
         binding.radius1km.setOnClickListener { setRadius(1000f) }
-        
-        // Initialize radius display
-        updateRadiusDisplayText()
+        binding.radius2km.setOnClickListener { setRadius(2000f) }
 
         binding.selectLocationButton.setOnClickListener {
+            if (!locationChosen) return@setOnClickListener
             val center = mapView.mapCenter as GeoPoint
             val intent = Intent()
             intent.putExtra("latitude", center.latitude)
@@ -183,12 +196,89 @@ class MapActivity : AppCompatActivity() {
             finish()
         }
 
-        enableMyLocation()
-        
+        if (savedInstanceState != null) {
+            // Rotation etc.: keep the user's spot, zoom and choice.
+            mapView.controller.setZoom(savedInstanceState.getDouble(STATE_ZOOM, WORLD_ZOOM))
+            mapView.controller.setCenter(
+                GeoPoint(savedInstanceState.getDouble(STATE_LAT), savedInstanceState.getDouble(STATE_LON))
+            )
+            currentRadiusMeters = savedInstanceState.getFloat(STATE_RADIUS, DEFAULT_RADIUS)
+            if (savedInstanceState.getBoolean(STATE_CHOSEN)) markChosen()
+        } else {
+            binding.radiusInput.setText(DEFAULT_RADIUS.toInt().toString())
+            showInitialView()
+        }
+
+        updateRadiusDisplayText()
+        updateCoordinatesDisplay()
+
         // Initial circle draw after a short delay to ensure map is ready
         mainHandler.postDelayed({ updateRadiusCircle() }, 500)
     }
-    
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        val center = mapView.mapCenter
+        outState.putDouble(STATE_LAT, center.latitude)
+        outState.putDouble(STATE_LON, center.longitude)
+        outState.putDouble(STATE_ZOOM, mapView.zoomLevelDouble)
+        outState.putFloat(STATE_RADIUS, currentRadiusMeters)
+        outState.putBoolean(STATE_CHOSEN, locationChosen)
+    }
+
+    /**
+     * Last known position if location access already exists (no prompt), otherwise a world view
+     * with nothing selected — never a made-up point such as 0,0 in the Atlantic.
+     */
+    private fun showInitialView() {
+        mapView.controller.setZoom(WORLD_ZOOM)
+        mapView.controller.setCenter(WORLD_CENTER)
+        if (hasLocationAccess()) goToMyLocation(showUnavailable = false)
+    }
+
+    private fun markChosen() {
+        if (locationChosen) return
+        locationChosen = true
+        binding.selectLocationButton.isEnabled = true
+        updateCoordinatesDisplay()
+    }
+
+    private fun hasLocationAccess(): Boolean =
+        PermissionsManager.isGranted(this, AppPermission.LOCATION_FOREGROUND)
+
+    private fun onMyLocationClicked() {
+        if (hasLocationAccess()) {
+            startMyLocation()
+            myLocationOverlay.enableFollowLocation()
+            goToMyLocation()
+            return
+        }
+
+        val showRationale = AppPermission.LOCATION_FOREGROUND.manifestPermissions.any {
+            ActivityCompat.shouldShowRequestPermissionRationale(this, it)
+        }
+        if (PermissionsManager.isPermanentlyDenied(this, AppPermission.LOCATION_FOREGROUND, showRationale)) {
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.permission_denied_forever_title)
+                .setMessage(R.string.permission_denied_forever_body)
+                .setPositiveButton(R.string.permission_open_settings) { _, _ ->
+                    PermissionsManager.openAppSettings(this)
+                }
+                .setNegativeButton(R.string.cancel, null)
+                .show()
+            return
+        }
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.permission_location_title)
+            .setMessage(R.string.permission_location_body)
+            .setPositiveButton(R.string.permission_continue) { _, _ ->
+                locationPermissionRequest.launch(AppPermission.LOCATION_FOREGROUND.manifestPermissions)
+            }
+            .setNegativeButton(R.string.permission_not_now, null)
+            .show()
+    }
+
     private fun setRadius(meters: Float) {
         currentRadiusMeters = meters
         binding.radiusInput.setText(meters.toInt().toString())
@@ -197,21 +287,21 @@ class MapActivity : AppCompatActivity() {
         updateRadiusDisplayText()
         updateRadiusCircle()
     }
-    
+
     private fun updateRadiusDisplayText() {
         binding.radiusDisplayText.text = if (currentRadiusMeters >= 1000) {
-            String.format(Locale.US, "about %.1f km", currentRadiusMeters / 1000)
+            getString(R.string.map_radius_about_km, currentRadiusMeters / 1000)
         } else {
-            "about ${currentRadiusMeters.toInt()} m"
+            getString(R.string.map_radius_about_m, currentRadiusMeters.toInt())
         }
     }
-    
+
     private fun updateRadiusCircle() {
         val center = mapView.mapCenter as GeoPoint
-        
+
         // Remove old circle if exists
         radiusCircle?.let { mapView.overlays.remove(it) }
-        
+
         // Create new circle
         radiusCircle = Polygon(mapView).apply {
             points = Polygon.pointsAsCircle(center, currentRadiusMeters.toDouble())
@@ -219,33 +309,46 @@ class MapActivity : AppCompatActivity() {
             outlinePaint.color = Color.argb(200, 33, 150, 243)  // More opaque blue border
             outlinePaint.strokeWidth = 3f
         }
-        
+
         mapView.overlays.add(radiusCircle)
         mapView.invalidate()
     }
-    
+
     private fun updateCoordinatesDisplay() {
         val center = mapView.mapCenter as GeoPoint
+
+        // Update radius circle position
+        updateRadiusCircle()
+
+        if (!locationChosen) {
+            binding.coordinatesText.setText(R.string.map_no_location_selected)
+            binding.addressText.visibility = android.view.View.GONE
+            return
+        }
+
         binding.coordinatesText.text = String.format(
             Locale.US,
             "%.5f, %.5f",
             center.latitude,
             center.longitude
         )
-        
-        // Update radius circle position
-        updateRadiusCircle()
-        
+
         // Debounce reverse geocoding to avoid too many requests
         val currentPoint = GeoPoint(center.latitude, center.longitude)
-        if (lastGeocodedPoint == null || 
+        if (lastGeocodedPoint == null ||
             lastGeocodedPoint!!.distanceToAsDouble(currentPoint) > 50) { // Only geocode if moved > 50m
             lastGeocodedPoint = currentPoint
             reverseGeocode(center.latitude, center.longitude)
         }
     }
-    
+
+    /** Posts [block] to the UI thread, dropping it if the screen has gone in the meantime. */
+    private fun postToUi(block: () -> Unit) {
+        mainHandler.post { if (!isFinishing && !isDestroyed) block() }
+    }
+
     private fun reverseGeocode(latitude: Double, longitude: Double) {
+        if (geocoderExecutor.isShutdown) return
         geocoderExecutor.execute {
             try {
                 @Suppress("DEPRECATION")
@@ -254,7 +357,7 @@ class MapActivity : AppCompatActivity() {
                     val address = addresses[0]
                     val addressText = buildString {
                         address.thoroughfare?.let { append(it) }
-                        address.locality?.let { 
+                        address.locality?.let {
                             if (isNotEmpty()) append(", ")
                             append(it)
                         }
@@ -263,7 +366,7 @@ class MapActivity : AppCompatActivity() {
                             append(it)
                         }
                     }
-                    mainHandler.post {
+                    postToUi {
                         if (addressText.isNotEmpty()) {
                             binding.addressText.text = addressText
                             binding.addressText.visibility = android.view.View.VISIBLE
@@ -273,14 +376,13 @@ class MapActivity : AppCompatActivity() {
                     }
                 }
             } catch (e: IOException) {
-                mainHandler.post {
-                    binding.addressText.visibility = android.view.View.GONE
-                }
+                postToUi { binding.addressText.visibility = android.view.View.GONE }
             }
         }
     }
-    
+
     private fun searchLocation(query: String) {
+        if (geocoderExecutor.isShutdown) return
         geocoderExecutor.execute {
             try {
                 @Suppress("DEPRECATION")
@@ -288,76 +390,76 @@ class MapActivity : AppCompatActivity() {
                 if (!addresses.isNullOrEmpty()) {
                     val address = addresses[0]
                     val geoPoint = GeoPoint(address.latitude, address.longitude)
-                    mainHandler.post {
-                        mapView.controller.animateTo(geoPoint)
+                    postToUi {
+                        myLocationOverlay.disableFollowLocation()
                         mapView.controller.setZoom(16.0)
+                        mapView.controller.animateTo(geoPoint)
+                        markChosen()
                     }
                 } else {
-                    mainHandler.post {
-                        android.widget.Toast.makeText(
-                            this@MapActivity,
-                            "Location not found",
-                            android.widget.Toast.LENGTH_SHORT
-                        ).show()
+                    postToUi {
+                        Toast.makeText(this, R.string.map_location_not_found, Toast.LENGTH_SHORT).show()
                     }
                 }
             } catch (e: IOException) {
-                mainHandler.post {
-                    android.widget.Toast.makeText(
-                        this@MapActivity,
-                        "Search failed. Check your connection.",
-                        android.widget.Toast.LENGTH_SHORT
-                    ).show()
+                postToUi {
+                    Toast.makeText(this, R.string.map_search_failed, Toast.LENGTH_SHORT).show()
                 }
             }
         }
     }
 
+    /** Shows the "my location" dot. Does nothing without permission. */
     @SuppressLint("MissingPermission")
-    private fun enableMyLocation() {
-        if (ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.ACCESS_FINE_LOCATION
-            ) == PackageManager.PERMISSION_GRANTED || ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.ACCESS_COARSE_LOCATION
-            ) == PackageManager.PERMISSION_GRANTED
-        ) {
-            myLocationOverlay.enableMyLocation()
-            myLocationOverlay.enableFollowLocation()
-            
-            fusedLocationClient.lastLocation.addOnSuccessListener { location ->
-                if (location != null) {
-                    val currentLocation = GeoPoint(location.latitude, location.longitude)
-                    mapView.controller.setCenter(currentLocation)
-                    mapView.controller.setZoom(15.0)
-                } else {
-                    // Default location if no location available
-                    mapView.controller.setCenter(GeoPoint(0.0, 0.0))
-                }
+    private fun startMyLocation() {
+        if (hasLocationAccess()) myLocationOverlay.enableMyLocation()
+    }
+
+    /** Centres the map on the last known position, if there is one. Never prompts. */
+    @SuppressLint("MissingPermission")
+    private fun goToMyLocation(showUnavailable: Boolean = true) {
+        if (!hasLocationAccess()) return
+        fusedLocationClient.lastLocation.addOnSuccessListener { location ->
+            if (isFinishing || isDestroyed) return@addOnSuccessListener
+            if (location != null) {
+                mapView.controller.setZoom(15.0)
+                mapView.controller.setCenter(GeoPoint(location.latitude, location.longitude))
+                markChosen()
+            } else if (showUnavailable) {
+                Toast.makeText(this, R.string.map_location_unavailable, Toast.LENGTH_LONG).show()
             }
-        } else {
-            locationPermissionRequest.launch(
-                arrayOf(
-                    Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION
-                )
-            )
         }
     }
 
     override fun onResume() {
         super.onResume()
         mapView.onResume()
+        startMyLocation()
     }
 
     override fun onPause() {
         super.onPause()
+        myLocationOverlay.disableMyLocation()
         mapView.onPause()
     }
-    
+
     override fun onDestroy() {
         super.onDestroy()
-        geocoderExecutor.shutdown()
+        mainHandler.removeCallbacksAndMessages(null)
+        geocoderExecutor.shutdownNow()
+    }
+
+    companion object {
+        private const val MIN_RADIUS = 100f
+        private const val MAX_RADIUS = 50_000f
+        private const val DEFAULT_RADIUS = 100f
+        private const val WORLD_ZOOM = 2.5
+        private val WORLD_CENTER = GeoPoint(20.0, 0.0)
+
+        private const val STATE_LAT = "lat"
+        private const val STATE_LON = "lon"
+        private const val STATE_ZOOM = "zoom"
+        private const val STATE_RADIUS = "radius"
+        private const val STATE_CHOSEN = "chosen"
     }
 }

@@ -37,8 +37,12 @@ class TimeRuleWorker(
                 return@withContext Result.success()
             }
             
-            // Find the currently active rule (first match wins)
-            val activeRule = rules.find { it.isEnabled && it.isActiveNow() }
+            // Find the currently active rule (first match wins). A rule whose albums were all
+            // deleted is skipped: applying it would switch every album off.
+            val existingIds = AppStore.loadAlbums(applicationContext).map { it.id }.toSet()
+            val activeRule = rules.find {
+                it.isEnabled && it.isActiveNow() && it.albumIds.any { id -> id in existingIds }
+            }
             
             // Get the last applied rule ID to avoid reapplying the same rule
             val lastAppliedRuleId = settingsPrefs.getLong("last_time_rule_id", -1L)
@@ -69,6 +73,9 @@ class TimeRuleWorker(
                     settingsPrefs.edit()
                         .putLong("last_time_rule_id", -1L)
                         .apply()
+                    // A time rule just ended. If a location rule is still in effect (it was held
+                    // back by "time first"), hand the slideshow back to it.
+                    reapplyActiveLocationRule()
                 }
             }
             
@@ -80,13 +87,33 @@ class TimeRuleWorker(
         }
     }
     
+    private fun reapplyActiveLocationRule() {
+        val ruleId = RulePriorityManager.getActiveLocationRuleId(applicationContext)
+        if (ruleId == -1L) return
+        val rule = AppStore.loadLocationRules(applicationContext).find { it.id == ruleId } ?: return
+        if (activateAlbums(rule.albumIds)) {
+            AppLogger.i("Location rule '${rule.locationName}' resumed after time rule ended")
+        }
+    }
+
     /** @return true if the stored album selection had to change. */
     private fun applyTimeRule(rule: TimeRule): Boolean {
-        // Activate only albums in this rule (read-modify-write under the store's lock)
+        val changed = activateAlbums(rule.albumIds)
+        if (changed) Log.d(TAG, "Activated ${rule.albumIds.size} albums for rule '${rule.ruleName}'")
+        return changed
+    }
+
+    /**
+     * Puts exactly [albumIds] in the slideshow. Does nothing if none of them exist any more.
+     * @return true if the stored album selection had to change.
+     */
+    private fun activateAlbums(albumIds: List<Long>): Boolean {
+        // Read-modify-write under the store's lock
         var changed = false
         AppStore.updateAlbums(applicationContext) { albums ->
+            if (albums.none { it.id in albumIds }) return@updateAlbums albums
             val updated = albums.map { album ->
-                album.copy(isInSlideshow = rule.albumIds.contains(album.id))
+                album.copy(isInSlideshow = albumIds.contains(album.id))
             }
             changed = updated != albums
             updated
@@ -96,8 +123,6 @@ class TimeRuleWorker(
 
         // Notify the WallpaperService to reload albums
         MyWallpaperService.notifyAlbumsChanged(applicationContext)
-
-        Log.d(TAG, "Activated ${rule.albumIds.size} albums for rule '${rule.ruleName}'")
         return true
     }
 

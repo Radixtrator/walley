@@ -33,7 +33,7 @@
                 android:layout_width="24dp"
                 android:layout_height="24dp"
                 android:src="@drawable/ic_search"
-                android:contentDescription="Search"
+                android:importantForAccessibility="no"
                 app:tint="?attr/colorOnSurfaceVariant" />
 
             <EditText
@@ -43,7 +43,8 @@
                 android:layout_weight="1"
                 android:layout_marginStart="12dp"
                 android:background="@null"
-                android:hint="Search location or address"
+                android:hint="@string/map_search_hint"
+                android:importantForAutofill="no"
                 android:textSize="16sp"
                 android:inputType="text"
                 android:imeOptions="actionSearch"
@@ -55,7 +56,7 @@
                 android:layout_width="48dp"
                 android:layout_height="48dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="My location"
+                android:contentDescription="@string/map_my_location"
                 android:src="@drawable/ic_my_location"
                 app:tint="?attr/colorPrimary" />
 
@@ -81,7 +82,7 @@
             android:layout_width="56dp"
             android:layout_height="56dp"
             android:layout_gravity="center"
-            android:contentDescription="Location marker"
+            android:contentDescription="@string/map_crosshair_description"
             android:src="@drawable/ic_my_location"
             app:tint="?attr/colorPrimary"
             android:alpha="0.9" />
@@ -109,7 +110,7 @@
                 android:id="@+id/coordinates_text"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Move map to select location"
+                android:text="@string/map_no_location_selected"
                 android:textAppearance="?attr/textAppearanceBodyLarge"
                 android:textColor="?attr/colorOnSurface"
                 android:gravity="center"
@@ -140,7 +141,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Trigger Radius"
+                android:text="@string/map_trigger_radius"
                 android:textAppearance="?attr/textAppearanceBodyMedium"
                 android:textColor="?attr/colorOnSurfaceVariant"
                 android:textAllCaps="true"
@@ -155,10 +156,11 @@
                 android:gravity="center_vertical">
 
                 <com.google.android.material.textfield.TextInputLayout
-                    android:layout_width="140dp"
+                    android:id="@+id/radius_input_layout"
+                    android:layout_width="160dp"
                     android:layout_height="wrap_content"
                     style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
-                    app:suffixText="meters"
+                    app:suffixText="@string/map_radius_unit"
                     app:suffixTextColor="?attr/colorOnSurfaceVariant">
 
                     <com.google.android.material.textfield.TextInputEditText
@@ -166,7 +168,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:inputType="number"
-                        android:text="100"
+                        tools:text="100"
                         android:textSize="16sp"
                         android:gravity="center" />
 
@@ -178,7 +180,7 @@
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:layout_marginStart="16dp"
-                    android:text="≈ 100 m"
+                    tools:text="about 100 m"
                     android:textAppearance="?attr/textAppearanceBodyMedium"
                     android:textColor="?attr/colorPrimary"
                     android:fontFamily="sans-serif-medium" />
@@ -194,26 +196,13 @@
                 android:gravity="center">
 
                 <com.google.android.material.button.MaterialButton
-                    android:id="@+id/radius_50m"
-                    style="@style/Widget.Material3.Button.OutlinedButton"
-                    android:layout_width="0dp"
-                    android:layout_height="44dp"
-                    android:layout_weight="1"
-                    android:layout_marginEnd="6dp"
-                    android:text="50m"
-                    android:textAppearance="?attr/textAppearanceBodyMedium"
-                    android:insetTop="0dp"
-                    android:insetBottom="0dp"
-                    app:cornerRadius="12dp" />
-
-                <com.google.android.material.button.MaterialButton
                     android:id="@+id/radius_100m"
                     style="@style/Widget.Material3.Button.OutlinedButton"
                     android:layout_width="0dp"
-                    android:layout_height="44dp"
+                    android:layout_height="48dp"
                     android:layout_weight="1"
                     android:layout_marginEnd="6dp"
-                    android:text="100m"
+                    android:text="@string/map_radius_100m"
                     android:textAppearance="?attr/textAppearanceBodyMedium"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
@@ -223,10 +212,10 @@
                     android:id="@+id/radius_250m"
                     style="@style/Widget.Material3.Button.OutlinedButton"
                     android:layout_width="0dp"
-                    android:layout_height="44dp"
+                    android:layout_height="48dp"
                     android:layout_weight="1"
                     android:layout_marginEnd="6dp"
-                    android:text="250m"
+                    android:text="@string/map_radius_250m"
                     android:textAppearance="?attr/textAppearanceBodyMedium"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
@@ -236,10 +225,10 @@
                     android:id="@+id/radius_500m"
                     style="@style/Widget.Material3.Button.OutlinedButton"
                     android:layout_width="0dp"
-                    android:layout_height="44dp"
+                    android:layout_height="48dp"
                     android:layout_weight="1"
                     android:layout_marginEnd="6dp"
-                    android:text="500m"
+                    android:text="@string/map_radius_500m"
                     android:textAppearance="?attr/textAppearanceBodyMedium"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
@@ -249,9 +238,22 @@
                     android:id="@+id/radius_1km"
                     style="@style/Widget.Material3.Button.OutlinedButton"
                     android:layout_width="0dp"
-                    android:layout_height="44dp"
+                    android:layout_height="48dp"
                     android:layout_weight="1"
-                    android:text="1km"
+                    android:layout_marginEnd="6dp"
+                    android:text="@string/map_radius_1km"
+                    android:textAppearance="?attr/textAppearanceBodyMedium"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    app:cornerRadius="12dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/radius_2km"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="48dp"
+                    android:layout_weight="1"
+                    android:text="@string/map_radius_2km"
                     android:textAppearance="?attr/textAppearanceBodyMedium"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
@@ -265,7 +267,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="56dp"
                 android:layout_marginTop="20dp"
-                android:text="Select This Location"
+                android:enabled="false"
+                android:text="@string/map_select_location"
                 android:textAppearance="?attr/textAppearanceBodyLarge"
                 android:textAllCaps="false"
                 android:insetTop="0dp"
