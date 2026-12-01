@@ -21,11 +21,13 @@ import android.os.Looper
 import android.os.PowerManager
 import android.service.wallpaper.WallpaperService
 import android.util.Log
+import android.view.Display
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import androidx.core.content.ContextCompat
 import com.radixtrator.wall_e.data.Album
+import com.radixtrator.wall_e.data.ScreenKind
 import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -36,8 +38,10 @@ class MyWallpaperService : WallpaperService() {
         const val ACTION_UPDATE_WALLPAPER = "com.radixtrator.wall_e.UPDATE_WALLPAPER"
         const val ACTION_ALBUMS_CHANGED = "com.radixtrator.wall_e.ALBUMS_CHANGED"
         
-        // Shared state across all engines (for foldable devices with multiple screens)
-        private var sharedCurrentImageUri: String? = null
+        // The image currently shown, per kind of screen. A foldable's cover and main screens can
+        // show different albums, so each screen kind tracks its own; engines on the same kind of
+        // screen mirror each other.
+        private val sharedCurrentImageUris = mutableMapOf<ScreenKind, String>()
         private val engines = mutableListOf<MyWallpaperEngine>()
         
         // Keep handler for UI updates and short delays, but use Foreground Service for main timer
@@ -116,6 +120,42 @@ class MyWallpaperService : WallpaperService() {
         private var cachedBlurredBitmap: Bitmap? = null
         private val handler = Handler(Looper.getMainLooper())
         private var slideshowImages = mutableListOf<String>()
+
+        /** Which kind of screen this engine draws on; decides which albums it shows. */
+        var screenKind = ScreenKind.MAIN
+            private set
+
+        /** The image shown on screens of this engine's kind (see [sharedCurrentImageUris]). */
+        private var sharedCurrentImageUri: String?
+            get() = synchronized(sharedCurrentImageUris) { sharedCurrentImageUris[screenKind] }
+            set(value) = synchronized(sharedCurrentImageUris) {
+                if (value == null) sharedCurrentImageUris.remove(screenKind)
+                else sharedCurrentImageUris[screenKind] = value
+            }
+
+        private fun detectScreenKind(): ScreenKind {
+            val (displayId, metrics) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val ctx = displayContext
+                (ctx?.display?.displayId ?: Display.DEFAULT_DISPLAY) to
+                    (ctx?.resources?.displayMetrics ?: resources.displayMetrics)
+            } else {
+                Display.DEFAULT_DISPLAY to resources.displayMetrics
+            }
+            return ScreenDetector.classify(
+                this@MyWallpaperService, displayId,
+                metrics.widthPixels, metrics.heightPixels, metrics.density
+            )
+        }
+
+        /** Re-checks the screen (e.g. after a fold) and swaps albums if it changed. */
+        private fun refreshScreenKind() {
+            val kind = detectScreenKind()
+            if (kind != screenKind) {
+                Log.d("WallE", "Engine moved from $screenKind to $kind screen")
+                screenKind = kind
+                reloadAlbums()
+            }
+        }
         private var shuffledQueue = mutableListOf<String>() // For random order without repeats
         private var currentImageIndex = 0
         private var slideshowInterval = 30000L // Default 30 seconds
@@ -586,9 +626,10 @@ class MyWallpaperService : WallpaperService() {
             if (engines.size <= 1) return
             
             synchronized(engines) {
-                // Notify all other engines to sync
+                // Mirror onto other engines on the same kind of screen; a cover screen with its
+                // own albums keeps its own image.
                 engines.forEach { engine ->
-                    if (engine != this) {
+                    if (engine != this && engine.screenKind == screenKind) {
                         engine.syncFromSharedState()
                     }
                 }
@@ -718,6 +759,8 @@ class MyWallpaperService : WallpaperService() {
             // Clear cached blur since dimensions changed (e.g. rotation)
             cachedBlurredBitmap?.recycle()
             cachedBlurredBitmap = null
+            // Folding or unfolding can move this engine between the cover and main screens.
+            refreshScreenKind()
             drawFrame()
         }
 
@@ -811,6 +854,7 @@ class MyWallpaperService : WallpaperService() {
             albumPrefs.registerOnSharedPreferenceChangeListener(albumPrefsListener)
             
             loadSettings()
+            screenKind = detectScreenKind()
             loadSlideshowImages()
             
             // Check if there's already a shared state (another screen is active)
@@ -877,14 +921,12 @@ class MyWallpaperService : WallpaperService() {
 
         private fun loadSlideshowImages() {
             slideshowImages.clear()
-            val albums = loadAlbums()
-            
-            // Collect all images from albums marked for slideshow
-            for (album in albums) {
-                if (album.isInSlideshow && album.imageUris.isNotEmpty()) {
-                    slideshowImages.addAll(album.imageUris)
-                }
-            }
+            val active = loadAlbums().filter { it.isInSlideshow && it.imageUris.isNotEmpty() }
+
+            // Albums set for this screen (or both). If none are, show every active album
+            // rather than leaving this screen without a wallpaper.
+            val forThisScreen = active.filter { it.screen.matches(screenKind) }
+            (forThisScreen.ifEmpty { active }).forEach { slideshowImages.addAll(it.imageUris) }
             
             // Don't shuffle here - the shuffle deck is rebuilt by resetQueue, which callers run
             // when the image set has genuinely changed.

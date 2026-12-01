@@ -95,6 +95,13 @@
     <string name="remove_unreadable">Remove them</string>
     <string name="unreadable_removed">Removed photos Walley couldn\'t open</string>
     <string name="needs_access">needs access</string>
+    <string name="album_screen_label">Show on screen</string>
+    <string name="album_screen_both">Both screens</string>
+    <string name="album_screen_main">Main screen</string>
+    <string name="album_screen_cover">Cover screen</string>
+    <string name="album_screen_chip_both">Both</string>
+    <string name="album_screen_chip_main">Main</string>
+    <string name="album_screen_chip_cover">Cover</string>
     <string name="backup_failed">Couldn\'t create a backup</string>
     <string name="open">Open</string>
 

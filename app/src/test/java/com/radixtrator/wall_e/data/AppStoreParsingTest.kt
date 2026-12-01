@@ -53,4 +53,13 @@ class AppStoreParsingTest {
         assertEquals(45, BackupSettingsDto(blurStrength = 47).toSettings().blurStrength)
         assertEquals(100, BackupSettingsDto(blurStrength = 500).toSettings().blurStrength)
     }
+
+    @Test
+    fun `album screen target round-trips and defaults to both`() {
+        assertEquals(AlbumScreen.BOTH, AppStore.parseAlbums("""[{"id":1,"name":"A"}]""")!!.single().screen)
+        assertEquals(AlbumScreen.COVER, AppStore.parseAlbums("""[{"id":1,"name":"A","screen":"COVER"}]""")!!.single().screen)
+        assertEquals(AlbumScreen.BOTH, AppStore.parseAlbums("""[{"id":1,"name":"A","screen":"bogus"}]""")!!.single().screen)
+        val json = com.google.gson.Gson().toJson(listOf(Album(2, "B", screen = AlbumScreen.MAIN)))
+        assertEquals(AlbumScreen.MAIN, AppStore.parseAlbums(json)!!.single().screen)
+    }
 }

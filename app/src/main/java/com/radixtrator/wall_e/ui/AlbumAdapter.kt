@@ -52,11 +52,16 @@ class AlbumAdapter(
             val imageCount = album.imageUris.size
             val res = binding.root.resources
             val countText = res.getQuantityString(R.plurals.image_count, imageCount, imageCount)
-            binding.albumImageCount.text = if (album.id in needsAccess) {
-                "$countText · ${res.getString(R.string.needs_access)}"
-            } else {
-                countText
+            val screenText = when (album.screen) {
+                com.radixtrator.wall_e.data.AlbumScreen.MAIN -> res.getString(R.string.album_screen_main)
+                com.radixtrator.wall_e.data.AlbumScreen.COVER -> res.getString(R.string.album_screen_cover)
+                com.radixtrator.wall_e.data.AlbumScreen.BOTH -> null
             }
+            binding.albumImageCount.text = listOfNotNull(
+                countText,
+                screenText,
+                res.getString(R.string.needs_access).takeIf { album.id in needsAccess }
+            ).joinToString(" · ")
             binding.albumImageCount.setTextColor(
                 com.google.android.material.color.MaterialColors.getColor(
                     binding.albumImageCount,

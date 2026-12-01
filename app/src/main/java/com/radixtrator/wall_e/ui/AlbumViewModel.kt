@@ -76,6 +76,9 @@ class AlbumViewModel(private val application: Application) : ViewModel() {
 
     fun toggleSlideshow(albumId: Long) = updateAlbum(albumId) { it.copy(isInSlideshow = !it.isInSlideshow) }
 
+    fun setAlbumScreen(albumId: Long, screen: com.radixtrator.wall_e.data.AlbumScreen) =
+        updateAlbum(albumId) { it.copy(screen = screen) }
+
     fun renameAlbum(albumId: Long, newName: String) = updateAlbum(albumId) { it.copy(name = newName) }
 
     fun deleteAlbum(albumId: Long) = update { albums -> albums.filterNot { it.id == albumId } }

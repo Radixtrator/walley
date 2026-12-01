@@ -20,6 +20,7 @@ import androidx.fragment.app.activityViewModels
 import androidx.recyclerview.widget.GridLayoutManager
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.radixtrator.wall_e.R
+import com.radixtrator.wall_e.data.AlbumScreen
 import com.radixtrator.wall_e.databinding.FragmentAlbumDetailBinding
 
 class AlbumDetailFragment : Fragment() {
@@ -178,9 +179,36 @@ class AlbumDetailFragment : Fragment() {
                 imageAdapter.updateImages(album.imageUris)
                 updateEmptyState(album.imageUris.isEmpty())
                 updateAccessBanner(album)
+                updateScreenChips(album)
             } else {
                 // Album was deleted (or restored away); leave the screen.
                 parentFragmentManager.popBackStack()
+            }
+        }
+    }
+
+    private val screenChipIds = mapOf(
+        AlbumScreen.BOTH to R.id.chip_screen_both,
+        AlbumScreen.MAIN to R.id.chip_screen_main,
+        AlbumScreen.COVER to R.id.chip_screen_cover
+    )
+
+    /** Foldables only (or an album already set to one screen): pick main, cover or both. */
+    private fun updateScreenChips(album: com.radixtrator.wall_e.data.Album) {
+        val show = album.screen != AlbumScreen.BOTH ||
+            com.radixtrator.wall_e.ScreenDetector.isFoldable(requireContext())
+        binding.screenRow.visibility = if (show) View.VISIBLE else View.GONE
+        if (!show) return
+        val wanted = screenChipIds.getValue(album.screen)
+        if (binding.screenChips.checkedChipId != wanted) {
+            binding.screenChips.setOnCheckedStateChangeListener(null)
+            binding.screenChips.check(wanted)
+        }
+        binding.screenChips.setOnCheckedStateChangeListener { _, ids ->
+            val picked = screenChipIds.entries.firstOrNull { it.value == ids.firstOrNull() }?.key
+                ?: return@setOnCheckedStateChangeListener
+            if (picked != albumViewModel.getAlbumById(albumId)?.screen) {
+                albumViewModel.setAlbumScreen(albumId, picked)
             }
         }
     }

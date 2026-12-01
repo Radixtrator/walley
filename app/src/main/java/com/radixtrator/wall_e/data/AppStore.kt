@@ -136,7 +136,8 @@ object AppStore {
             name = name?.takeIf { it.isNotBlank() } ?: "Untitled album",
             imageUris = imageUris.orEmpty().filterNotNull().distinct(),
             isInSlideshow = isInSlideshow ?: false,
-            folderUri = folderUri
+            folderUri = folderUri,
+            screen = AlbumScreen.entries.firstOrNull { it.name == screen } ?: AlbumScreen.BOTH
         )
     }
 
@@ -213,7 +214,8 @@ internal data class AlbumDto(
     val name: String? = null,
     val imageUris: List<String?>? = null,
     val isInSlideshow: Boolean? = null,
-    val folderUri: String? = null
+    val folderUri: String? = null,
+    val screen: String? = null
 )
 
 internal data class LocationRuleDto(

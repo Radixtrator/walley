@@ -61,6 +61,68 @@
         app:layout_constraintTop_toBottomOf="@+id/album_name_title"
         tools:text="24 images" />
 
+    <!-- Foldables only: which screen(s) this album's photos appear on -->
+    <LinearLayout
+        android:id="@+id/screen_row"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginTop="8dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@+id/album_subtitle"
+        tools:visibility="visible">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="12dp"
+            android:text="@string/album_screen_label"
+            android:textAppearance="?attr/textAppearanceLabelLarge"
+            android:textColor="?attr/colorOnSurfaceVariant" />
+
+        <HorizontalScrollView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:scrollbars="none">
+
+            <com.google.android.material.chip.ChipGroup
+                android:id="@+id/screen_chips"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                app:selectionRequired="true"
+                app:singleLine="true"
+                app:singleSelection="true">
+
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/chip_screen_both"
+                    style="@style/Widget.Material3.Chip.Filter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/album_screen_chip_both" />
+
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/chip_screen_main"
+                    style="@style/Widget.Material3.Chip.Filter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/album_screen_chip_main" />
+
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/chip_screen_cover"
+                    style="@style/Widget.Material3.Chip.Filter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/album_screen_chip_cover" />
+
+            </com.google.android.material.chip.ChipGroup>
+        </HorizontalScrollView>
+    </LinearLayout>
+
     <!-- Shown when this install can't read some of the album's photos (e.g. after a reinstall) -->
     <com.google.android.material.card.MaterialCardView
         android:id="@+id/access_banner"
@@ -73,7 +135,7 @@
         app:cardBackgroundColor="?attr/colorErrorContainer"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@+id/album_subtitle"
+        app:layout_constraintTop_toBottomOf="@+id/screen_row"
         tools:visibility="visible">
 
         <LinearLayout
