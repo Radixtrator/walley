@@ -34,6 +34,9 @@ class AlbumDetailFragment : Fragment() {
         private const val TAG = "AlbumDetailFragment"
         private const val ARG_ALBUM_ID = "album_id"
         private val IMAGE_MIME_TYPES = arrayOf("image/*")
+        private const val SETTINGS_PREFS = "wallpaper_settings"
+        private const val KEY_SKIP_DELETE_CONFIRM_UNTIL = "skip_image_delete_confirm_until"
+        private const val SKIP_CONFIRM_DURATION_MS = 24L * 60 * 60 * 1000
 
         fun newInstance(albumId: Long): AlbumDetailFragment {
             Log.d(TAG, "Creating new instance with albumId: $albumId")
@@ -309,13 +312,45 @@ class AlbumDetailFragment : Fragment() {
     }
 
     private fun showDeleteConfirmation(imageUri: String) {
+        val prefs = requireContext().getSharedPreferences(SETTINGS_PREFS, android.content.Context.MODE_PRIVATE)
+        if (System.currentTimeMillis() < prefs.getLong(KEY_SKIP_DELETE_CONFIRM_UNTIL, 0L)) {
+            // The user opted out of the dialog; offer Undo instead so a stray tap is recoverable.
+            removeImageWithUndo(imageUri)
+            return
+        }
+
+        val density = resources.displayMetrics.density
+        val skipCheckBox = com.google.android.material.checkbox.MaterialCheckBox(requireContext()).apply {
+            text = "Don't ask again for 24 hours"
+        }
+        val container = android.widget.FrameLayout(requireContext()).apply {
+            setPadding((20 * density).toInt(), (8 * density).toInt(), (20 * density).toInt(), 0)
+            addView(skipCheckBox)
+        }
+
         MaterialAlertDialogBuilder(requireContext())
-            .setTitle("Delete Image")
-            .setMessage("Are you sure you want to remove this image from the album?")
-            .setPositiveButton("Delete") { _, _ ->
-                albumViewModel.removeImageFromAlbum(albumId, imageUri)
+            .setTitle("Remove image?")
+            .setMessage("It will be removed from this album. The photo itself stays on your device.")
+            .setView(container)
+            .setPositiveButton("Remove") { _, _ ->
+                if (skipCheckBox.isChecked) {
+                    prefs.edit()
+                        .putLong(KEY_SKIP_DELETE_CONFIRM_UNTIL, System.currentTimeMillis() + SKIP_CONFIRM_DURATION_MS)
+                        .apply()
+                }
+                removeImageWithUndo(imageUri)
             }
             .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /** Removes [imageUri] from the album and shows a Snackbar that can put it back in place. */
+    private fun removeImageWithUndo(imageUri: String) {
+        val index = albumViewModel.getAlbumById(albumId)?.imageUris?.indexOf(imageUri) ?: -1
+        albumViewModel.removeImageFromAlbum(albumId, imageUri)
+        com.google.android.material.snackbar.Snackbar
+            .make(binding.root, "Image removed", com.google.android.material.snackbar.Snackbar.LENGTH_LONG)
+            .setAction("Undo") { albumViewModel.insertImage(albumId, imageUri, index) }
             .show()
     }
 

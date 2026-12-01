@@ -7,9 +7,7 @@ import android.util.Log
 import com.google.android.gms.location.Geofence
 import com.google.android.gms.location.GeofenceStatusCodes
 import com.google.android.gms.location.GeofencingEvent
-import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
-import com.radixtrator.wall_e.data.Album
+import com.radixtrator.wall_e.data.AppStore
 import com.radixtrator.wall_e.data.LocationRule
 
 class GeofenceBroadcastReceiver : BroadcastReceiver() {
@@ -36,12 +34,7 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
             val ruleId = geofence.requestId.toLongOrNull() ?: return@forEach
             
             // Load the location rule
-            val sharedPrefs = context.getSharedPreferences("location_rules_prefs", Context.MODE_PRIVATE)
-            val rulesJson = sharedPrefs.getString("location_rules", null) ?: return@forEach
-            
-            val gson = Gson()
-            val type = object : TypeToken<List<LocationRule>>() {}.type
-            val rules: List<LocationRule> = gson.fromJson(rulesJson, type)
+            val rules = AppStore.loadLocationRules(context)
             val rule = rules.find { it.id == ruleId } ?: return@forEach
 
             if (!rule.isEnabled) {
@@ -78,22 +71,10 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
     }
 
     private fun activateAlbumsForRule(context: Context, rule: LocationRule) {
-        // Load all albums
-        val albumsPrefs = context.getSharedPreferences("album_prefs", Context.MODE_PRIVATE)
-        val albumsJson = albumsPrefs.getString("albums", null) ?: return
-        
-        val gson = Gson()
-        val type = object : TypeToken<MutableList<Album>>() {}.type
-        val allAlbums: MutableList<Album> = gson.fromJson(albumsJson, type)
-        
-        // Activate only albums in this rule
-        val updatedAlbums = allAlbums.map { album ->
-            album.copy(isInSlideshow = rule.albumIds.contains(album.id))
-        }
-        
-        // Save updated albums
-        val updatedJson = gson.toJson(updatedAlbums)
-        albumsPrefs.edit().putString("albums", updatedJson).apply()
+        // Activate only albums in this rule (read-modify-write under the store's lock)
+        AppStore.updateAlbums(context) { albums ->
+            albums.map { album -> album.copy(isInSlideshow = rule.albumIds.contains(album.id)) }
+        } ?: return
         
         // Notify the WallpaperService to reload albums
         MyWallpaperService.notifyAlbumsChanged(context)

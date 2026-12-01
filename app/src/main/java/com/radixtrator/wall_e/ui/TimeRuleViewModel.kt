@@ -2,84 +2,61 @@ package com.radixtrator.wall_e.ui
 
 import android.app.Application
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
-import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
+import com.radixtrator.wall_e.data.AppStore
 import com.radixtrator.wall_e.data.TimeRule
 
 class TimeRuleViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val sharedPreferences = application.getSharedPreferences("time_rules_prefs", Context.MODE_PRIVATE)
-    private val gson = Gson()
+    private val prefs =
+        application.getSharedPreferences(AppStore.TIME_RULE_PREFS, Context.MODE_PRIVATE)
 
     private val _timeRules = MutableLiveData<MutableList<TimeRule>>(mutableListOf())
     val timeRules: LiveData<MutableList<TimeRule>> = _timeRules
 
+    // Held as a field: SharedPreferences only keeps a weak reference to listeners.
+    private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == AppStore.KEY_TIME_RULES || key == null) reload()
+    }
+
     init {
-        loadTimeRules()
+        reload()
+        prefs.registerOnSharedPreferenceChangeListener(prefsListener)
     }
 
-    fun addTimeRule(rule: TimeRule) {
-        val currentRules = _timeRules.value ?: mutableListOf()
-        currentRules.add(rule)
-        _timeRules.value = currentRules
-        saveTimeRules()
+    override fun onCleared() {
+        prefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
     }
 
-    fun deleteTimeRule(ruleId: Long) {
-        val currentRules = _timeRules.value ?: mutableListOf()
-        currentRules.removeAll { it.id == ruleId }
-        _timeRules.value = currentRules
-        saveTimeRules()
+    /** Re-reads the stored rules, e.g. after a restore. */
+    fun reload() {
+        _timeRules.value = AppStore.loadTimeRules(getApplication()).toMutableList()
     }
 
-    fun updateTimeRule(updatedRule: TimeRule) {
-        val currentRules = _timeRules.value ?: mutableListOf()
-        val index = currentRules.indexOfFirst { it.id == updatedRule.id }
-        if (index != -1) {
-            currentRules[index] = updatedRule
-            _timeRules.value = currentRules
-            saveTimeRules()
-        }
+    private fun update(transform: (List<TimeRule>) -> List<TimeRule>) {
+        AppStore.updateTimeRules(getApplication(), transform)
+            ?.let { _timeRules.value = it.toMutableList() }
     }
 
-    fun toggleTimeRule(ruleId: Long, enabled: Boolean) {
-        val currentRules = _timeRules.value ?: mutableListOf()
-        val index = currentRules.indexOfFirst { it.id == ruleId }
-        if (index != -1) {
-            currentRules[index] = currentRules[index].copy(isEnabled = enabled)
-            _timeRules.value = currentRules
-            saveTimeRules()
-        }
+    fun addTimeRule(rule: TimeRule) = update { it + rule }
+
+    fun deleteTimeRule(ruleId: Long) = update { rules -> rules.filterNot { it.id == ruleId } }
+
+    fun updateTimeRule(updatedRule: TimeRule) = update { rules ->
+        rules.map { if (it.id == updatedRule.id) updatedRule else it }
     }
 
-    fun getTimeRuleById(ruleId: Long): TimeRule? {
-        return _timeRules.value?.find { it.id == ruleId }
+    fun toggleTimeRule(ruleId: Long, enabled: Boolean) = update { rules ->
+        rules.map { if (it.id == ruleId) it.copy(isEnabled = enabled) else it }
     }
 
-    fun getAllTimeRules(): List<TimeRule> {
-        return _timeRules.value ?: emptyList()
-    }
-    
-    /**
-     * Returns the currently active time rule based on current time and day
-     */
-    fun getCurrentlyActiveRule(): TimeRule? {
-        return _timeRules.value?.find { it.isEnabled && it.isActiveNow() }
-    }
+    fun getTimeRuleById(ruleId: Long): TimeRule? = _timeRules.value?.find { it.id == ruleId }
 
-    private fun saveTimeRules() {
-        val rulesJson = gson.toJson(_timeRules.value)
-        sharedPreferences.edit().putString("time_rules", rulesJson).apply()
-    }
+    fun getAllTimeRules(): List<TimeRule> = _timeRules.value ?: emptyList()
 
-    private fun loadTimeRules() {
-        val rulesJson = sharedPreferences.getString("time_rules", null)
-        if (rulesJson != null) {
-            val type = object : TypeToken<MutableList<TimeRule>>() {}.type
-            _timeRules.value = gson.fromJson(rulesJson, type)
-        }
-    }
+    /** Returns the currently active time rule based on current time and day. */
+    fun getCurrentlyActiveRule(): TimeRule? = _timeRules.value?.find { it.isEnabled && it.isActiveNow() }
 }

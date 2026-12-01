@@ -2,124 +2,87 @@ package com.radixtrator.wall_e.ui
 
 import android.app.Application
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
-import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
 import com.radixtrator.wall_e.data.Album
+import com.radixtrator.wall_e.data.AppStore
 
-class AlbumViewModel(application: Application) : ViewModel() {
+/**
+ * Albums for the UI. Every change goes through [AppStore] against the stored list, and the
+ * LiveData follows the stored list, so writes from rule workers, the geofence receiver, the
+ * cleanup worker or a restore show up here and are never overwritten by a stale copy.
+ */
+class AlbumViewModel(private val application: Application) : ViewModel() {
 
-    private val sharedPreferences = application.getSharedPreferences("album_prefs", Context.MODE_PRIVATE)
-    private val gson = Gson()
+    private val prefs = application.getSharedPreferences(AppStore.ALBUM_PREFS, Context.MODE_PRIVATE)
 
     private val _albums = MutableLiveData<MutableList<Album>>(mutableListOf())
     val albums: LiveData<MutableList<Album>> = _albums
 
+    // Held as a field: SharedPreferences only keeps a weak reference to listeners.
+    private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == AppStore.KEY_ALBUMS || key == null) reload()
+    }
+
     init {
-        loadAlbums()
+        reload()
+        prefs.registerOnSharedPreferenceChangeListener(prefsListener)
     }
 
-    fun addAlbum(albumName: String) {
-        val currentAlbums = _albums.value ?: mutableListOf()
-        val newAlbum = Album(System.currentTimeMillis(), albumName, emptyList())
-        currentAlbums.add(newAlbum)
-        _albums.value = currentAlbums
-        saveAlbums()
+    override fun onCleared() {
+        prefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
     }
 
-    fun addImagesToAlbum(albumId: Long, imageUris: List<String>) {
-        val currentAlbums = _albums.value ?: mutableListOf()
-        val albumIndex = currentAlbums.indexOfFirst { it.id == albumId }
-        if (albumIndex != -1) {
-            val album = currentAlbums[albumIndex]
-            val updatedImages = album.imageUris.toMutableList()
-            updatedImages.addAll(imageUris)
-            currentAlbums[albumIndex] = album.copy(imageUris = updatedImages)
-            _albums.value = currentAlbums
-            saveAlbums()
-        }
+    fun reload() {
+        _albums.value = AppStore.loadAlbums(application).toMutableList()
     }
 
-    fun removeImageFromAlbum(albumId: Long, imageUri: String) {
-        val currentAlbums = _albums.value ?: mutableListOf()
-        val albumIndex = currentAlbums.indexOfFirst { it.id == albumId }
-        if (albumIndex != -1) {
-            val album = currentAlbums[albumIndex]
-            val updatedImages = album.imageUris.toMutableList()
-            updatedImages.remove(imageUri)
-            currentAlbums[albumIndex] = album.copy(imageUris = updatedImages)
-            _albums.value = currentAlbums
-            saveAlbums()
-        }
+    private fun update(transform: (List<Album>) -> List<Album>) {
+        AppStore.updateAlbums(application, transform)?.let { _albums.value = it.toMutableList() }
     }
 
-    fun getAlbumById(albumId: Long): Album? {
-        return _albums.value?.find { it.id == albumId }
+    private fun updateAlbum(albumId: Long, transform: (Album) -> Album) = update { albums ->
+        albums.map { if (it.id == albumId) transform(it) else it }
     }
 
-    fun toggleSlideshow(albumId: Long) {
-        val currentAlbums = _albums.value ?: mutableListOf()
-        val albumIndex = currentAlbums.indexOfFirst { it.id == albumId }
-        if (albumIndex != -1) {
-            val album = currentAlbums[albumIndex]
-            currentAlbums[albumIndex] = album.copy(isInSlideshow = !album.isInSlideshow)
-            _albums.value = currentAlbums
-            saveAlbums()
-        }
+    fun addAlbum(albumName: String) = update { albums ->
+        // Guarantee a unique id even if two albums are created within the same millisecond.
+        var id = System.currentTimeMillis()
+        while (albums.any { it.id == id }) id++
+        albums + Album(id, albumName, emptyList())
     }
 
-    fun renameAlbum(albumId: Long, newName: String) {
-        val currentAlbums = _albums.value ?: mutableListOf()
-        val albumIndex = currentAlbums.indexOfFirst { it.id == albumId }
-        if (albumIndex != -1) {
-            val album = currentAlbums[albumIndex]
-            currentAlbums[albumIndex] = album.copy(name = newName)
-            _albums.value = currentAlbums
-            saveAlbums()
-        }
+    fun addImagesToAlbum(albumId: Long, imageUris: List<String>) = updateAlbum(albumId) { album ->
+        album.copy(imageUris = (album.imageUris + imageUris).distinct())
     }
 
-    fun deleteAlbum(albumId: Long) {
-        val currentAlbums = _albums.value ?: mutableListOf()
-        currentAlbums.removeAll { it.id == albumId }
-        _albums.value = currentAlbums
-        saveAlbums()
+    fun removeImageFromAlbum(albumId: Long, imageUri: String) = updateAlbum(albumId) { album ->
+        album.copy(imageUris = album.imageUris - imageUri)
     }
 
-    fun setAlbumFolderUri(albumId: Long, folderUri: String) {
-        val currentAlbums = _albums.value ?: mutableListOf()
-        val albumIndex = currentAlbums.indexOfFirst { it.id == albumId }
-        if (albumIndex != -1) {
-            val album = currentAlbums[albumIndex]
-            currentAlbums[albumIndex] = album.copy(folderUri = folderUri)
-            _albums.value = currentAlbums
-            saveAlbums()
-        }
+    /** Puts [imageUri] back at [index] (clamped), e.g. to undo a removal. No-op if already present. */
+    fun insertImage(albumId: Long, imageUri: String, index: Int) = updateAlbum(albumId) { album ->
+        if (imageUri in album.imageUris) album
+        else album.copy(
+            imageUris = album.imageUris.toMutableList().apply {
+                add(index.coerceIn(0, size), imageUri)
+            }
+        )
     }
 
-    fun refreshAlbumImages(albumId: Long, newImageUris: List<String>) {
-        val currentAlbums = _albums.value ?: mutableListOf()
-        val albumIndex = currentAlbums.indexOfFirst { it.id == albumId }
-        if (albumIndex != -1) {
-            val album = currentAlbums[albumIndex]
-            currentAlbums[albumIndex] = album.copy(imageUris = newImageUris)
-            _albums.value = currentAlbums
-            saveAlbums()
-        }
-    }
+    fun getAlbumById(albumId: Long): Album? = _albums.value?.find { it.id == albumId }
 
-    private fun saveAlbums() {
-        val albumsJson = gson.toJson(_albums.value)
-        sharedPreferences.edit().putString("albums", albumsJson).apply()
-    }
+    fun toggleSlideshow(albumId: Long) = updateAlbum(albumId) { it.copy(isInSlideshow = !it.isInSlideshow) }
 
-    private fun loadAlbums() {
-        val albumsJson = sharedPreferences.getString("albums", null)
-        if (albumsJson != null) {
-            val type = object : TypeToken<MutableList<Album>>() {}.type
-            _albums.value = gson.fromJson(albumsJson, type)
-        }
-    }
+    fun renameAlbum(albumId: Long, newName: String) = updateAlbum(albumId) { it.copy(name = newName) }
+
+    fun deleteAlbum(albumId: Long) = update { albums -> albums.filterNot { it.id == albumId } }
+
+    fun setAlbumFolderUri(albumId: Long, folderUri: String) =
+        updateAlbum(albumId) { it.copy(folderUri = folderUri) }
+
+    fun refreshAlbumImages(albumId: Long, newImageUris: List<String>) =
+        updateAlbum(albumId) { it.copy(imageUris = newImageUris.distinct()) }
 }

@@ -40,6 +40,9 @@ class AlbumAdapter(
     inner class AlbumViewHolder(private val binding: ItemAlbumBinding) : RecyclerView.ViewHolder(binding.root) {
         fun bind(album: Album) {
             binding.albumName.text = album.name
+            // Detach the recycled row's old listener first, or setting isChecked fires it
+            // and toggles whichever album this row showed before.
+            binding.slideshowCheckbox.setOnCheckedChangeListener(null)
             binding.slideshowCheckbox.isChecked = album.isInSlideshow
             
             // Show image count

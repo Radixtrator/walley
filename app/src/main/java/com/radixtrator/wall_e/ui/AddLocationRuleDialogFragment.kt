@@ -190,13 +190,11 @@ class AddLocationRuleDialogFragment : DialogFragment() {
                     val adapter = ArrayAdapter(requireContext(), android.R.layout.simple_list_item_multiple_choice, albumNames)
                     albumListView.adapter = adapter
                     
-                    // Pre-check selected albums if editing
-                    editingRule?.let { rule ->
-                        albumList.forEachIndexed { index, album ->
-                            if (rule.albumIds.contains(album.id)) {
-                                albumListView.setItemChecked(index, true)
-                            }
-                        }
+                    // Re-check the current selection (pre-filled from the rule when editing).
+                    // Drop ids of albums that no longer exist so they can't satisfy validation.
+                    selectedAlbumIds.retainAll { id -> albumList.any { it.id == id } }
+                    albumList.forEachIndexed { index, album ->
+                        albumListView.setItemChecked(index, selectedAlbumIds.contains(album.id))
                     }
 
                     albumListView.setOnItemClickListener { _, _, position, _ ->
@@ -209,6 +207,8 @@ class AddLocationRuleDialogFragment : DialogFragment() {
                         updateAddButtonState()
                     }
                 }
+                // Editing starts with a complete rule, so Save must be enabled right away.
+                updateAddButtonState()
             }
         }
 

@@ -1,7 +1,5 @@
 package com.radixtrator.wall_e
 
-import android.app.WallpaperManager
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -13,12 +11,15 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.color.MaterialColors
 import com.radixtrator.wall_e.databinding.ActivityOnboardingBinding
 import com.radixtrator.wall_e.permissions.NotificationPermissionFlow
+import com.radixtrator.wall_e.ui.applySystemBarPadding
+import com.radixtrator.wall_e.ui.openLiveWallpaperPicker
 
 /**
  * First-run tutorial.
@@ -102,8 +103,10 @@ class OnboardingActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         binding = ActivityOnboardingBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        binding.root.applySystemBarPadding()
 
         setupViewPager()
         setupButtons()
@@ -197,27 +200,6 @@ class OnboardingActivity : AppCompatActivity() {
                 finishOnboarding()
             } else {
                 binding.onboardingPager.currentItem++
-            }
-        }
-    }
-
-    /** Opens the system live-wallpaper picker with this app preselected. */
-    private fun openLiveWallpaperPicker() {
-        val intent = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
-            putExtra(
-                WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
-                ComponentName(this@OnboardingActivity, MyWallpaperService::class.java)
-            )
-        }
-        // Some OEM builds ship without the preview activity; fall back to the picker list.
-        try {
-            startActivity(intent)
-        } catch (e: Exception) {
-            AppLogger.w("Live wallpaper preview unavailable: ${e.message}")
-            try {
-                startActivity(Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER))
-            } catch (e2: Exception) {
-                AppLogger.e("No live wallpaper chooser available", e2)
             }
         }
     }

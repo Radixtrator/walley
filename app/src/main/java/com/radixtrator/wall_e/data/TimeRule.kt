@@ -66,29 +66,33 @@ data class TimeRule(
         }
     }
     
+    /** True when start and end are the same, which means the rule lasts the whole day. */
+    fun isAllDay(): Boolean = startHour == endHour && startMinute == endMinute
+
     /**
      * Checks if the rule is currently active based on the current time and day
      */
-    fun isActiveNow(): Boolean {
-        val calendar = java.util.Calendar.getInstance()
+    fun isActiveNow(calendar: java.util.Calendar = java.util.Calendar.getInstance()): Boolean {
         val currentDay = calendar.get(java.util.Calendar.DAY_OF_WEEK)
         val currentHour = calendar.get(java.util.Calendar.HOUR_OF_DAY)
         val currentMinute = calendar.get(java.util.Calendar.MINUTE)
         
-        // Check if today is in the active days
-        if (currentDay !in daysOfWeek) return false
-        
         val currentTimeMinutes = currentHour * 60 + currentMinute
         val startTimeMinutes = startHour * 60 + startMinute
         val endTimeMinutes = endHour * 60 + endMinute
-        
-        // Handle overnight rules (e.g., 10 PM to 6 AM)
-        return if (startTimeMinutes <= endTimeMinutes) {
+        val previousDay = if (currentDay == java.util.Calendar.SUNDAY) java.util.Calendar.SATURDAY else currentDay - 1
+
+        return when {
+            // Same start and end: the rule covers the whole of each selected day.
+            isAllDay() -> currentDay in daysOfWeek
             // Normal time range (e.g., 6 AM to 12 PM)
-            currentTimeMinutes in startTimeMinutes until endTimeMinutes
-        } else {
-            // Overnight time range (e.g., 10 PM to 6 AM)
-            currentTimeMinutes >= startTimeMinutes || currentTimeMinutes < endTimeMinutes
+            startTimeMinutes < endTimeMinutes ->
+                currentDay in daysOfWeek && currentTimeMinutes in startTimeMinutes until endTimeMinutes
+            // Overnight range (e.g., 10 PM to 6 AM): the part after midnight belongs to the day
+            // the window started, so a Friday-night rule still runs at 2 AM on Saturday.
+            else ->
+                (currentTimeMinutes >= startTimeMinutes && currentDay in daysOfWeek) ||
+                    (currentTimeMinutes < endTimeMinutes && previousDay in daysOfWeek)
         }
     }
 }

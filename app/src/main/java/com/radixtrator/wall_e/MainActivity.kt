@@ -13,9 +13,6 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.google.android.material.tabs.TabLayoutMediator
-import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
-import com.radixtrator.wall_e.data.TimeRule
 import com.radixtrator.wall_e.databinding.ActivityMainBinding
 import com.radixtrator.wall_e.ui.AddAlbumDialogFragment
 import com.radixtrator.wall_e.ui.AlbumDetailFragment
@@ -140,17 +137,7 @@ class MainActivity : AppCompatActivity(),
     }
     
     private fun scheduleTimeRulesIfNeeded() {
-        val prefs = getSharedPreferences("time_rules_prefs", MODE_PRIVATE)
-        val rulesJson = prefs.getString("time_rules", null) ?: return
-
-        // Parse rather than substring-match: Gson's spacing is not guaranteed, and a rule named
-        // something like «"isEnabled":true» would false-positive on a raw string search.
-        val rules: List<TimeRule> = try {
-            Gson().fromJson(rulesJson, object : TypeToken<List<TimeRule>>() {}.type)
-        } catch (e: Exception) {
-            AppLogger.e("Could not parse time rules: ${e.message}")
-            return
-        }
+        val rules = com.radixtrator.wall_e.data.AppStore.loadTimeRules(this)
 
         if (rules.any { it.isEnabled }) {
             TimeRuleScheduler.schedulePeriodicCheck(this)

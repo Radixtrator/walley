@@ -39,7 +39,7 @@ class TimeRuleAdapter(
             binding.ruleName.text = rule.ruleName
             
             // Time range
-            binding.timeRange.text = "${rule.getFormattedStartTime()} - ${rule.getFormattedEndTime()}"
+            binding.timeRange.text = if (rule.isAllDay()) "All day" else "${rule.getFormattedStartTime()} - ${rule.getFormattedEndTime()}"
             
             // Days of week
             binding.daysOfWeek.text = rule.getFormattedDays()
@@ -55,6 +55,9 @@ class TimeRuleAdapter(
             }
             
             // Enable/Disable switch
+            // Detach the recycled row's old listener first, or setting isChecked fires it
+            // and toggles whichever rule this row showed before.
+            binding.ruleEnabledSwitch.setOnCheckedChangeListener(null)
             binding.ruleEnabledSwitch.isChecked = rule.isEnabled
             binding.ruleEnabledSwitch.setOnCheckedChangeListener { _, isChecked ->
                 onToggleRule(rule, isChecked)

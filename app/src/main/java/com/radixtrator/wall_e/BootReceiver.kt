@@ -22,14 +22,9 @@ class BootReceiver : BroadcastReceiver() {
             }
             
             // Check if there are any enabled location rules
-            val sharedPrefs = context.getSharedPreferences("location_rules_prefs", Context.MODE_PRIVATE)
-            val rulesJson = sharedPrefs.getString("location_rules", null)
-            
-            if (rulesJson != null) {
-                // Parse rules to check if any are enabled
-                val gson = com.google.gson.Gson()
-                val type = object : com.google.gson.reflect.TypeToken<List<com.radixtrator.wall_e.data.LocationRule>>() {}.type
-                val rules: List<com.radixtrator.wall_e.data.LocationRule> = gson.fromJson(rulesJson, type)
+            val rules = com.radixtrator.wall_e.data.AppStore.loadLocationRules(context)
+
+            if (rules.isNotEmpty()) {
                 
                 // Set up geofences if any rule is enabled
                 if (rules.any { it.isEnabled }) {

@@ -25,8 +25,6 @@ import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import androidx.core.content.ContextCompat
-import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
 import com.radixtrator.wall_e.data.Album
 import java.io.IOException
 import java.util.concurrent.ExecutorService
@@ -945,73 +943,83 @@ class MyWallpaperService : WallpaperService() {
                     Log.e("WallE", "Failed to open input stream for: $uriString")
                     return null
                 }
-                
-                // First, decode just the image bounds (not the full image)
-                val options = BitmapFactory.Options().apply {
-                    inJustDecodeBounds = true
-                }
-                BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, options)
-                
-                // Calculate inSampleSize to load a smaller version
-                options.inSampleSize = calculateInSampleSize(
-                    options.outWidth,
-                    options.outHeight,
-                    targetWidth,
-                    targetHeight
-                )
-                
-                // Now decode the actual bitmap at reduced size
-                options.inJustDecodeBounds = false
-                val bitmap = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, options)
-                
+
+                val bitmap = decodeScaled(imageBytes, targetWidth, targetHeight)
                 if (bitmap == null) {
                     Log.e("WallE", "Failed to decode bitmap from: $uriString")
                     return null
                 }
-                
+
                 BitmapDrawable(resources, bitmap)
             } catch (e: IOException) {
                 Log.e("WallE", "IOException loading image: $uriString", e)
                 null
             } catch (e: OutOfMemoryError) {
                 Log.e("WallE", "OutOfMemoryError loading image: $uriString", e)
-                // Try to free memory
-                cachedBlurredBitmap?.recycle()
-                cachedBlurredBitmap = null
-                System.gc()
+                // Free the blur cache, but only on the main thread: drawFrame may be drawing
+                // it right now, and this can run on the decode thread.
+                handler.post {
+                    cachedBlurredBitmap?.recycle()
+                    cachedBlurredBitmap = null
+                }
                 null
             } catch (e: Exception) {
                 Log.e("WallE", "Unexpected error loading image: $uriString", e)
                 null
             }
         }
-        
-        private fun calculateInSampleSize(
-            imageWidth: Int,
-            imageHeight: Int,
-            targetWidth: Int,
-            targetHeight: Int
-        ): Int {
-            // Guard against zero dimensions to prevent ArithmeticException
-            if (imageWidth <= 0 || imageHeight <= 0 || targetWidth <= 0 || targetHeight <= 0) {
-                return 1
-            }
-            
-            // Calculate the largest inSampleSize that keeps dimensions larger than target
-            var inSampleSize = 1
-            
-            if (imageHeight > targetHeight || imageWidth > targetWidth) {
-                val halfHeight = imageHeight / 2
-                val halfWidth = imageWidth / 2
-                
-                // Calculate the largest power of 2 that keeps dimensions >= target
-                while ((halfHeight / inSampleSize) >= targetHeight &&
-                       (halfWidth / inSampleSize) >= targetWidth) {
-                    inSampleSize *= 2
+
+        /**
+         * Decodes [bytes] no larger than the screen needs.
+         *
+         * The image is drawn center-cropped, and the surface can rotate or a foldable can
+         * switch screens without a re-decode, so it is sized to cover the screen in either
+         * orientation: its short side is scaled to the screen's long side, never upscaled.
+         * A 50 MP photo then needs ~30 MB instead of ~200 MB.
+         */
+        private fun decodeScaled(bytes: ByteArray, targetWidth: Int, targetHeight: Int): Bitmap? {
+            val longestScreenSide = maxOf(targetWidth, targetHeight, 1)
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                // ImageDecoder scales during decode and also applies EXIF rotation.
+                val source = android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes))
+                return android.graphics.ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    val (w, h) = coverSize(info.size.width, info.size.height, longestScreenSide)
+                    if (w != info.size.width || h != info.size.height) decoder.setTargetSize(w, h)
+                    // Software pixels: the blur reads them, and hardware bitmaps can't be recycled.
+                    decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
                 }
             }
-            
-            return inSampleSize
+
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+            if (options.outWidth <= 0 || options.outHeight <= 0) return null
+
+            val (w, h) = coverSize(options.outWidth, options.outHeight, longestScreenSide)
+
+            // Largest power-of-two subsample that stays at or above the wanted size...
+            var sample = 1
+            while (options.outWidth / (sample * 2) >= w && options.outHeight / (sample * 2) >= h) {
+                sample *= 2
+            }
+            options.inJustDecodeBounds = false
+            options.inSampleSize = sample
+            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+
+            // ...then scale the rest of the way, so memory use doesn't depend on power-of-two luck.
+            if (decoded.width <= w && decoded.height <= h) return decoded
+            val scaled = Bitmap.createScaledBitmap(decoded, w, h, true)
+            if (scaled !== decoded) decoded.recycle()
+            return scaled
+        }
+
+        /** Size whose short side equals [longestScreenSide], keeping aspect; never upscales. */
+        private fun coverSize(imageWidth: Int, imageHeight: Int, longestScreenSide: Int): Pair<Int, Int> {
+            val shortSide = minOf(imageWidth, imageHeight)
+            if (shortSide <= longestScreenSide) return imageWidth to imageHeight
+            val scale = longestScreenSide.toDouble() / shortSide
+            return maxOf(1, kotlin.math.ceil(imageWidth * scale).toInt()) to
+                maxOf(1, kotlin.math.ceil(imageHeight * scale).toInt())
         }
 
         /**
@@ -1253,17 +1261,8 @@ class MyWallpaperService : WallpaperService() {
             return BlurUtils.applyBlur(this@MyWallpaperService, bitmap, radius)
         }
 
-        private fun loadAlbums(): List<Album> {
-            val sharedPreferences = getSharedPreferences("album_prefs", Context.MODE_PRIVATE)
-            val gson = Gson()
-            val albumsJson = sharedPreferences.getString("albums", null)
-            return if (albumsJson != null) {
-                val type = object : TypeToken<MutableList<Album>>() {}.type
-                gson.fromJson(albumsJson, type)
-            } else {
-                emptyList()
-            }
-        }
+        private fun loadAlbums(): List<Album> =
+            com.radixtrator.wall_e.data.AppStore.loadAlbums(this@MyWallpaperService)
 
         override fun onTouchEvent(event: MotionEvent) {
             // Let GestureDetector handle double-tap detection

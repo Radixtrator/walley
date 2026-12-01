@@ -59,9 +59,17 @@ class LocationRuleAdapter(
             binding.albumInfo.text = "${rule.albumIds.size} albums • $radiusText radius"
             
             // Coordinates
-            binding.coordinates.text = String.format("%.4f° N, %.4f° W", rule.latitude, rule.longitude)
+            binding.coordinates.text = String.format(
+                java.util.Locale.US,
+                "%.4f° %s, %.4f° %s",
+                kotlin.math.abs(rule.latitude), if (rule.latitude >= 0) "N" else "S",
+                kotlin.math.abs(rule.longitude), if (rule.longitude >= 0) "E" else "W"
+            )
             
             // Enable/Disable switch
+            // Detach the recycled row's old listener first, or setting isChecked fires it
+            // and toggles whichever rule this row showed before.
+            binding.ruleEnabledSwitch.setOnCheckedChangeListener(null)
             binding.ruleEnabledSwitch.isChecked = rule.isEnabled
             binding.ruleEnabledSwitch.setOnCheckedChangeListener { _, isChecked ->
                 onToggleRule(rule, isChecked)

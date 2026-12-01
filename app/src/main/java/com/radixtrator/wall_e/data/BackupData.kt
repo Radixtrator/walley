@@ -31,3 +31,28 @@ data class BackupSettings(
     val blurStrength: Int = 50,
     val rulePriority: Int = 0 // 0=location first, 1=time first
 ) : Serializable
+
+/** Nullable mirror of [BackupSettings] for validating backups. */
+internal class BackupSettingsDto(
+    val intervalValue: Int? = null,
+    val intervalUnit: Int? = null,
+    val randomOrder: Boolean? = null,
+    val doubleTapEnabled: Boolean? = null,
+    val blurLockscreen: Boolean? = null,
+    val blurStrength: Int? = null,
+    val rulePriority: Int? = null
+) {
+    fun toSettings(): BackupSettings {
+        val d = BackupSettings()
+        return BackupSettings(
+            intervalValue = intervalValue?.takeIf { it > 0 } ?: d.intervalValue,
+            intervalUnit = intervalUnit?.takeIf { it in 0..2 } ?: d.intervalUnit,
+            randomOrder = randomOrder ?: d.randomOrder,
+            doubleTapEnabled = doubleTapEnabled ?: d.doubleTapEnabled,
+            blurLockscreen = blurLockscreen ?: d.blurLockscreen,
+            // The slider steps by 5 and throws on any other value.
+            blurStrength = blurStrength?.coerceIn(0, 100)?.let { it / 5 * 5 } ?: d.blurStrength,
+            rulePriority = rulePriority?.takeIf { it in 0..1 } ?: d.rulePriority
+        )
+    }
+}

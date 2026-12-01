@@ -4,9 +4,7 @@ import android.content.Context
 import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
-import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
-import com.radixtrator.wall_e.data.Album
+import com.radixtrator.wall_e.data.AppStore
 import com.radixtrator.wall_e.data.TimeRule
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -31,20 +29,13 @@ class TimeRuleWorker(
                 return@withContext Result.success()
             }
             
-            val timeRulesPrefs = applicationContext.getSharedPreferences("time_rules_prefs", Context.MODE_PRIVATE)
-            val albumsPrefs = applicationContext.getSharedPreferences("album_prefs", Context.MODE_PRIVATE)
             val settingsPrefs = applicationContext.getSharedPreferences("wallpaper_settings", Context.MODE_PRIVATE)
-            val gson = Gson()
-            
-            // Load time rules
-            val rulesJson = timeRulesPrefs.getString("time_rules", null)
-            if (rulesJson == null) {
+
+            val rules = AppStore.loadTimeRules(applicationContext)
+            if (rules.isEmpty()) {
                 Log.d(TAG, "No time rules configured")
                 return@withContext Result.success()
             }
-            
-            val rulesType = object : TypeToken<List<TimeRule>>() {}.type
-            val rules: List<TimeRule> = gson.fromJson(rulesJson, rulesType)
             
             // Find the currently active rule (first match wins)
             val activeRule = rules.find { it.isEnabled && it.isActiveNow() }
@@ -58,7 +49,7 @@ class TimeRuleWorker(
                 // Decide on the album state itself rather than on a remembered rule id. If the
                 // first application never reached the wallpaper, or something else re-activated
                 // an album since, the rule has to be able to put things back.
-                val applied = applyTimeRule(activeRule, albumsPrefs, gson)
+                val applied = applyTimeRule(activeRule)
 
                 if (activeRule.id != lastAppliedRuleId) {
                     settingsPrefs.edit()
@@ -90,27 +81,18 @@ class TimeRuleWorker(
     }
     
     /** @return true if the stored album selection had to change. */
-    private fun applyTimeRule(
-        rule: TimeRule,
-        albumsPrefs: android.content.SharedPreferences,
-        gson: Gson
-    ): Boolean {
-        // Load all albums
-        val albumsJson = albumsPrefs.getString("albums", null) ?: return false
+    private fun applyTimeRule(rule: TimeRule): Boolean {
+        // Activate only albums in this rule (read-modify-write under the store's lock)
+        var changed = false
+        AppStore.updateAlbums(applicationContext) { albums ->
+            val updated = albums.map { album ->
+                album.copy(isInSlideshow = rule.albumIds.contains(album.id))
+            }
+            changed = updated != albums
+            updated
+        } ?: return false
 
-        val albumsType = object : TypeToken<MutableList<Album>>() {}.type
-        val allAlbums: MutableList<Album> = gson.fromJson(albumsJson, albumsType)
-
-        // Activate only albums in this rule
-        val updatedAlbums = allAlbums.map { album ->
-            album.copy(isInSlideshow = rule.albumIds.contains(album.id))
-        }
-
-        if (updatedAlbums == allAlbums) return false
-
-        // Save updated albums
-        val updatedJson = gson.toJson(updatedAlbums)
-        albumsPrefs.edit().putString("albums", updatedJson).apply()
+        if (!changed) return false
 
         // Notify the WallpaperService to reload albums
         MyWallpaperService.notifyAlbumsChanged(applicationContext)

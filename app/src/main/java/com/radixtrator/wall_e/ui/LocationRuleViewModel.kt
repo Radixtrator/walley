@@ -2,77 +2,59 @@ package com.radixtrator.wall_e.ui
 
 import android.app.Application
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
-import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
+import com.radixtrator.wall_e.data.AppStore
 import com.radixtrator.wall_e.data.LocationRule
 
 class LocationRuleViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val sharedPreferences = application.getSharedPreferences("location_rules_prefs", Context.MODE_PRIVATE)
-    private val gson = Gson()
+    private val prefs =
+        application.getSharedPreferences(AppStore.LOCATION_RULE_PREFS, Context.MODE_PRIVATE)
 
     private val _locationRules = MutableLiveData<MutableList<LocationRule>>(mutableListOf())
     val locationRules: LiveData<MutableList<LocationRule>> = _locationRules
 
+    // Held as a field: SharedPreferences only keeps a weak reference to listeners.
+    private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == AppStore.KEY_LOCATION_RULES || key == null) reload()
+    }
+
     init {
-        loadLocationRules()
+        reload()
+        prefs.registerOnSharedPreferenceChangeListener(prefsListener)
     }
 
-    fun addLocationRule(rule: LocationRule) {
-        val currentRules = _locationRules.value ?: mutableListOf()
-        currentRules.add(rule)
-        _locationRules.value = currentRules
-        saveLocationRules()
+    override fun onCleared() {
+        prefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
     }
 
-    fun deleteLocationRule(ruleId: Long) {
-        val currentRules = _locationRules.value ?: mutableListOf()
-        currentRules.removeAll { it.id == ruleId }
-        _locationRules.value = currentRules
-        saveLocationRules()
+    /** Re-reads the stored rules, e.g. after a restore. */
+    fun reload() {
+        _locationRules.value = AppStore.loadLocationRules(getApplication()).toMutableList()
     }
 
-    fun updateLocationRule(updatedRule: LocationRule) {
-        val currentRules = _locationRules.value ?: mutableListOf()
-        val index = currentRules.indexOfFirst { it.id == updatedRule.id }
-        if (index != -1) {
-            currentRules[index] = updatedRule
-            _locationRules.value = currentRules
-            saveLocationRules()
-        }
+    private fun update(transform: (List<LocationRule>) -> List<LocationRule>) {
+        AppStore.updateLocationRules(getApplication(), transform)
+            ?.let { _locationRules.value = it.toMutableList() }
     }
 
-    fun toggleLocationRule(ruleId: Long, enabled: Boolean) {
-        val currentRules = _locationRules.value ?: mutableListOf()
-        val index = currentRules.indexOfFirst { it.id == ruleId }
-        if (index != -1) {
-            currentRules[index] = currentRules[index].copy(isEnabled = enabled)
-            _locationRules.value = currentRules
-            saveLocationRules()
-        }
+    fun addLocationRule(rule: LocationRule) = update { it + rule }
+
+    fun deleteLocationRule(ruleId: Long) = update { rules -> rules.filterNot { it.id == ruleId } }
+
+    fun updateLocationRule(updatedRule: LocationRule) = update { rules ->
+        rules.map { if (it.id == updatedRule.id) updatedRule else it }
     }
 
-    fun getLocationRuleById(ruleId: Long): LocationRule? {
-        return _locationRules.value?.find { it.id == ruleId }
+    fun toggleLocationRule(ruleId: Long, enabled: Boolean) = update { rules ->
+        rules.map { if (it.id == ruleId) it.copy(isEnabled = enabled) else it }
     }
 
-    fun getAllLocationRules(): List<LocationRule> {
-        return _locationRules.value ?: emptyList()
-    }
+    fun getLocationRuleById(ruleId: Long): LocationRule? =
+        _locationRules.value?.find { it.id == ruleId }
 
-    private fun saveLocationRules() {
-        val rulesJson = gson.toJson(_locationRules.value)
-        sharedPreferences.edit().putString("location_rules", rulesJson).apply()
-    }
-
-    private fun loadLocationRules() {
-        val rulesJson = sharedPreferences.getString("location_rules", null)
-        if (rulesJson != null) {
-            val type = object : TypeToken<MutableList<LocationRule>>() {}.type
-            _locationRules.value = gson.fromJson(rulesJson, type)
-        }
-    }
+    fun getAllLocationRules(): List<LocationRule> = _locationRules.value ?: emptyList()
 }

@@ -9,10 +9,12 @@ import android.provider.MediaStore
 import android.util.Log
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
-import com.google.gson.reflect.TypeToken
+import com.google.gson.JsonParser
+import com.radixtrator.wall_e.data.AppStore
 import com.radixtrator.wall_e.data.Album
 import com.radixtrator.wall_e.data.BackupData
 import com.radixtrator.wall_e.data.BackupSettings
+import com.radixtrator.wall_e.data.BackupSettingsDto
 import com.radixtrator.wall_e.data.LocationRule
 import com.radixtrator.wall_e.data.TimeRule
 import java.io.File
@@ -80,32 +82,27 @@ object BackupManager {
                 stream.bufferedReader().readText()
             } ?: return RestoreResult.Error("Could not read backup file")
             
-            // Parse the JSON
-            val backupData = try {
-                gson.fromJson(json, BackupData::class.java)
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to parse backup JSON", e)
-                return RestoreResult.Error("Invalid backup file format")
-            }
-            
-            // Check version compatibility
-            if (backupData.version > BackupData.CURRENT_VERSION) {
+            // Parse and validate everything before touching stored data, so a wrong or damaged
+            // file can never wipe or half-replace the user's albums and rules.
+            val backup = parseBackup(json)
+                ?: return RestoreResult.Error("This file isn't a Walley backup")
+
+            if (backup.version > BackupData.CURRENT_VERSION) {
                 return RestoreResult.Error("Backup is from a newer app version")
             }
-            
-            // Restore all data
-            restoreAlbums(context, backupData.albums)
-            restoreLocationRules(context, backupData.locationRules)
-            restoreTimeRules(context, backupData.timeRules)
-            restoreSettings(context, backupData.settings)
-            
+
+            if (!AppStore.replaceAll(context, backup.albums, backup.locationRules, backup.timeRules)) {
+                return RestoreResult.Error("Could not save the restored data")
+            }
+            backup.settings?.let { restoreSettings(context, it) }
+            MyWallpaperService.notifyAlbumsChanged(context)
             Log.d(TAG, "Backup restored successfully")
-            AppLogger.i("Backup restored: ${backupData.albums.size} albums, ${backupData.locationRules.size} location rules, ${backupData.timeRules.size} time rules")
+            AppLogger.i("Backup restored: ${backup.albums.size} albums, ${backup.locationRules.size} location rules, ${backup.timeRules.size} time rules")
             
             return RestoreResult.Success(
-                albumCount = backupData.albums.size,
-                locationRuleCount = backupData.locationRules.size,
-                timeRuleCount = backupData.timeRules.size
+                albumCount = backup.albums.size,
+                locationRuleCount = backup.locationRules.size,
+                timeRuleCount = backup.timeRules.size
             )
         } catch (e: Exception) {
             Log.e(TAG, "Failed to restore backup", e)
@@ -115,38 +112,12 @@ object BackupManager {
     }
     
     private fun gatherBackupData(context: Context): BackupData {
-        val albumsPrefs = context.getSharedPreferences("album_prefs", Context.MODE_PRIVATE)
-        val locationRulesPrefs = context.getSharedPreferences("location_rules_prefs", Context.MODE_PRIVATE)
-        val timeRulesPrefs = context.getSharedPreferences("time_rules_prefs", Context.MODE_PRIVATE)
         val settingsPrefs = context.getSharedPreferences("wallpaper_settings", Context.MODE_PRIVATE)
         
-        // Load albums
-        val albumsJson = albumsPrefs.getString("albums", null)
-        val albums: List<Album> = if (albumsJson != null) {
-            val type = object : TypeToken<List<Album>>() {}.type
-            gson.fromJson(albumsJson, type)
-        } else {
-            emptyList()
-        }
-        
-        // Load location rules
-        val locationRulesJson = locationRulesPrefs.getString("location_rules", null)
-        val locationRules: List<LocationRule> = if (locationRulesJson != null) {
-            val type = object : TypeToken<List<LocationRule>>() {}.type
-            gson.fromJson(locationRulesJson, type)
-        } else {
-            emptyList()
-        }
-        
-        // Load time rules
-        val timeRulesJson = timeRulesPrefs.getString("time_rules", null)
-        val timeRules: List<TimeRule> = if (timeRulesJson != null) {
-            val type = object : TypeToken<List<TimeRule>>() {}.type
-            gson.fromJson(timeRulesJson, type)
-        } else {
-            emptyList()
-        }
-        
+        val albums = AppStore.loadAlbums(context)
+        val locationRules = AppStore.loadLocationRules(context)
+        val timeRules = AppStore.loadTimeRules(context)
+
         // Load settings
         val settings = BackupSettings(
             intervalValue = settingsPrefs.getInt("interval_value", 5),
@@ -200,27 +171,48 @@ object BackupManager {
         }
     }
     
-    private fun restoreAlbums(context: Context, albums: List<Album>) {
-        val prefs = context.getSharedPreferences("album_prefs", Context.MODE_PRIVATE)
-        val json = gson.toJson(albums)
-        prefs.edit().putString("albums", json).apply()
-        Log.d(TAG, "Restored ${albums.size} albums")
+    private class ParsedBackup(
+        val version: Int,
+        val albums: List<Album>,
+        val locationRules: List<LocationRule>,
+        val timeRules: List<TimeRule>,
+        val settings: BackupSettings?
+    )
+
+    /**
+     * Returns null unless [json] is a Walley backup: a JSON object with a positive `version`
+     * and `albums`, `locationRules` and `timeRules` arrays. Entries inside are normalised the
+     * same way stored data is, so missing fields get their defaults instead of 0/false/null.
+     */
+    private fun parseBackup(json: String): ParsedBackup? {
+        val root = try {
+            JsonParser.parseString(json).takeIf { it.isJsonObject }?.asJsonObject
+        } catch (e: Exception) {
+            null
+        } ?: return null
+
+        val version = root.get("version")
+            ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }
+            ?.asInt?.takeIf { it >= 1 } ?: return null
+
+        fun array(name: String): String? =
+            root.get(name)?.takeIf { it.isJsonArray }?.toString()
+
+        val albums = array("albums")?.let { AppStore.parseAlbums(it) } ?: return null
+        val locationRules = array("locationRules")?.let { AppStore.parseLocationRules(it) } ?: return null
+        val timeRules = array("timeRules")?.let { AppStore.parseTimeRules(it) } ?: return null
+
+        val settings = root.get("settings")?.takeIf { it.isJsonObject }?.let {
+            try {
+                gson.fromJson(it, BackupSettingsDto::class.java)?.toSettings()
+            } catch (e: Exception) {
+                null
+            }
+        }
+
+        return ParsedBackup(version, albums, locationRules, timeRules, settings)
     }
-    
-    private fun restoreLocationRules(context: Context, rules: List<LocationRule>) {
-        val prefs = context.getSharedPreferences("location_rules_prefs", Context.MODE_PRIVATE)
-        val json = gson.toJson(rules)
-        prefs.edit().putString("location_rules", json).apply()
-        Log.d(TAG, "Restored ${rules.size} location rules")
-    }
-    
-    private fun restoreTimeRules(context: Context, rules: List<TimeRule>) {
-        val prefs = context.getSharedPreferences("time_rules_prefs", Context.MODE_PRIVATE)
-        val json = gson.toJson(rules)
-        prefs.edit().putString("time_rules", json).apply()
-        Log.d(TAG, "Restored ${rules.size} time rules")
-    }
-    
+
     private fun restoreSettings(context: Context, settings: BackupSettings) {
         val prefs = context.getSharedPreferences("wallpaper_settings", Context.MODE_PRIVATE)
         prefs.edit().apply {

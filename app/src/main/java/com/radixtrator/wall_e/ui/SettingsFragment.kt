@@ -1,7 +1,6 @@
 package com.radixtrator.wall_e.ui
 
 import android.app.WallpaperManager
-import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -101,12 +100,7 @@ class SettingsFragment : Fragment(),
 
         // Set up wallpaper warning banner
         binding.setWallpaperButton.setOnClickListener {
-            val intent = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)
-            intent.putExtra(
-                WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
-                ComponentName(requireContext(), MyWallpaperService::class.java)
-            )
-            startActivity(intent)
+            requireContext().openLiveWallpaperPicker()
         }
         checkWallpaper()
 
@@ -344,10 +338,12 @@ class SettingsFragment : Fragment(),
                     Toast.LENGTH_LONG
                 ).show()
                 
-                // Reload the UI to reflect restored data
+                // Reload the UI to reflect restored data. The ViewModels must re-read storage
+                // before geofences and time rules are set up from them below.
+                albumViewModel.reload()
+                locationRuleViewModel.reload()
+                timeRuleViewModel.reload()
                 loadSettings()
-                loadLocationRules()
-                loadTimeRules()
                 setupRulePriority()
                 
                 // Re-setup geofences and time rules
