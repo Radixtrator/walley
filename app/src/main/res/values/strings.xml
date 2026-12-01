@@ -136,8 +136,8 @@
     <string name="about_website_url" translatable="false">https://lucasplabst.com</string>
     <string name="about_privacy_policy">Privacy policy</string>
     <string name="about_privacy_policy_url" translatable="false">https://lucasplabst.com/walley/privacy</string>
-    <string name="about_github_display" translatable="false">github.com/Radixtrator/Wall-E</string>
-    <string name="about_github_url" translatable="false">https://github.com/Radixtrator/Wall-E</string>
+    <string name="about_github_display" translatable="false">github.com/Radixtrator/walley</string>
+    <string name="about_github_url" translatable="false">https://github.com/Radixtrator/walley</string>
     <string name="about_email_subject">Walley feedback</string>
     <string name="about_no_app_for_link">No app available to open this link.</string>
     <string name="about_version">Version %1$s</string>

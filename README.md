@@ -36,13 +36,13 @@ Every feature is free. There is no paid tier, no ads, no analytics, and no accou
 
 ## Install
 
-[![Get it on Obtainium](https://img.shields.io/badge/Obtainium-Get%20it-7C4DFF?style=for-the-badge)](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.radixtrator.wall_e%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FRadixtrator%2FWall-E%22%2C%22author%22%3A%22Radixtrator%22%2C%22name%22%3A%22Walley%22%7D)
-[![Latest release](https://img.shields.io/github/v/release/Radixtrator/Wall-E?style=for-the-badge)](https://github.com/Radixtrator/Wall-E/releases/latest)
+[![Get it on Obtainium](https://img.shields.io/badge/Obtainium-Get%20it-7C4DFF?style=for-the-badge)](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.radixtrator.wall_e%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FRadixtrator%2Fwalley%22%2C%22author%22%3A%22Radixtrator%22%2C%22name%22%3A%22Walley%22%7D)
+[![Latest release](https://img.shields.io/github/v/release/Radixtrator/walley?style=for-the-badge)](https://github.com/Radixtrator/walley/releases/latest)
 
 - **Obtainium (recommended):** tap the badge on your phone. Obtainium adds Walley and installs
-  every new release automatically. Or add `https://github.com/Radixtrator/Wall-E` in Obtainium by hand.
+  every new release automatically. Or add `https://github.com/Radixtrator/walley` in Obtainium by hand.
 - **Manually:** download the `walley-x.y.z.apk` asset from the
-  [latest release](https://github.com/Radixtrator/Wall-E/releases/latest).
+  [latest release](https://github.com/Radixtrator/walley/releases/latest).
 
 Every release is signed with the same key, so updates install over the previous version.
 
@@ -79,8 +79,8 @@ Walley does not have a backend. Nothing is uploaded, because there is nowhere to
 ## Building
 
 ```bash
-git clone https://github.com/Radixtrator/Wall-E.git
-cd Wall-E
+git clone https://github.com/Radixtrator/walley.git
+cd walley
 ./gradlew assembleDebug
 ```
 
