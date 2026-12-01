@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content">
 
@@ -54,7 +55,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Start"
+                    android:text="@string/rule_time_start"
                     android:textAppearance="?attr/textAppearanceLabelMedium"
                     android:textColor="?attr/colorOnSurfaceVariant" />
 
@@ -63,14 +64,14 @@
                     style="@style/Widget.Material3.Button.OutlinedButton"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="6:00 AM" />
+                    tools:text="6:00 AM" />
 
             </LinearLayout>
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="to"
+                android:text="@string/rule_time_to"
                 android:textAppearance="?attr/textAppearanceBodyMedium"
                 android:layout_marginHorizontal="8dp" />
 
@@ -84,7 +85,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="End"
+                    android:text="@string/rule_time_end"
                     android:textAppearance="?attr/textAppearanceLabelMedium"
                     android:textColor="?attr/colorOnSurfaceVariant" />
 
@@ -93,7 +94,7 @@
                     style="@style/Widget.Material3.Button.OutlinedButton"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="12:00 PM" />
+                    tools:text="12:00 PM" />
 
             </LinearLayout>
 
@@ -120,21 +121,21 @@
                 style="@style/Widget.Material3.Button.TextButton"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="All" />
+                android:text="@string/rule_days_all" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/select_weekdays_button"
                 style="@style/Widget.Material3.Button.TextButton"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Weekdays" />
+                android:text="@string/rule_days_weekdays" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/select_weekends_button"
                 style="@style/Widget.Material3.Button.TextButton"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Weekends" />
+                android:text="@string/rule_days_weekends" />
 
         </LinearLayout>
 
@@ -151,7 +152,7 @@
                 style="@style/Widget.Material3.Chip.Filter"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Sun"
+                android:text="@string/day_sunday_short"
                 android:checked="true" />
 
             <com.google.android.material.chip.Chip
@@ -159,7 +160,7 @@
                 style="@style/Widget.Material3.Chip.Filter"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Mon"
+                android:text="@string/day_monday_short"
                 android:checked="true" />
 
             <com.google.android.material.chip.Chip
@@ -167,7 +168,7 @@
                 style="@style/Widget.Material3.Chip.Filter"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Tue"
+                android:text="@string/day_tuesday_short"
                 android:checked="true" />
 
             <com.google.android.material.chip.Chip
@@ -175,7 +176,7 @@
                 style="@style/Widget.Material3.Chip.Filter"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Wed"
+                android:text="@string/day_wednesday_short"
                 android:checked="true" />
 
             <com.google.android.material.chip.Chip
@@ -183,7 +184,7 @@
                 style="@style/Widget.Material3.Chip.Filter"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Thu"
+                android:text="@string/day_thursday_short"
                 android:checked="true" />
 
             <com.google.android.material.chip.Chip
@@ -191,7 +192,7 @@
                 style="@style/Widget.Material3.Chip.Filter"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Fri"
+                android:text="@string/day_friday_short"
                 android:checked="true" />
 
             <com.google.android.material.chip.Chip
@@ -199,7 +200,7 @@
                 style="@style/Widget.Material3.Chip.Filter"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Sat"
+                android:text="@string/day_saturday_short"
                 android:checked="true" />
 
         </com.google.android.material.chip.ChipGroup>

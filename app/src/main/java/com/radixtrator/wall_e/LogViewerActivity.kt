@@ -6,7 +6,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import com.radixtrator.wall_e.ui.applySystemBarPadding
 import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.radixtrator.wall_e.databinding.ActivityLogViewerBinding
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -37,14 +37,12 @@ class LogViewerActivity : AppCompatActivity() {
         }
 
         binding.btnClear.setOnClickListener {
-            try {
-                Runtime.getRuntime().exec("logcat -c")
-                logEntries.clear()
-                adapter.notifyDataSetChanged()
-                Toast.makeText(this, "Logs cleared", Toast.LENGTH_SHORT).show()
-            } catch (e: Exception) {
-                Toast.makeText(this, "Failed to clear logs", Toast.LENGTH_SHORT).show()
-            }
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.logs_clear_title)
+                .setMessage(R.string.logs_clear_body)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.logs_clear) { _, _ -> clearLogs() }
+                .show()
         }
 
         binding.btnFilter.setOnClickListener {
@@ -64,6 +62,17 @@ class LogViewerActivity : AppCompatActivity() {
         loadLogs(filterWallE = true)
     }
     
+    private fun clearLogs() {
+        try {
+            Runtime.getRuntime().exec(arrayOf("logcat", "-c"))
+            logEntries.clear()
+            adapter.notifyDataSetChanged()
+            Toast.makeText(this, R.string.logs_cleared, Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, R.string.logs_clear_failed, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun loadAppLogs() {
         logEntries.clear()
         
@@ -99,12 +108,17 @@ class LogViewerActivity : AppCompatActivity() {
                 adapter.notifyDataSetChanged()
                 binding.recyclerView.scrollToPosition(0)
                 
-                Toast.makeText(this, "Loaded ${logEntries.size} app log entries", Toast.LENGTH_SHORT).show()
+                val count = logEntries.size
+                Toast.makeText(
+                    this,
+                    resources.getQuantityString(R.plurals.logs_app_loaded, count, count),
+                    Toast.LENGTH_SHORT
+                ).show()
             } else {
-                Toast.makeText(this, "No app log file found", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, R.string.logs_no_app_file, Toast.LENGTH_SHORT).show()
             }
         } catch (e: Exception) {
-            Toast.makeText(this, "Error loading app logs: ${e.message}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.logs_app_load_failed, e.message.orEmpty()), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -143,9 +157,14 @@ class LogViewerActivity : AppCompatActivity() {
             adapter.notifyDataSetChanged()
             binding.recyclerView.scrollToPosition(0)
             
-            Toast.makeText(this, "Loaded ${logEntries.size} log entries", Toast.LENGTH_SHORT).show()
+            val loaded = logEntries.size
+            Toast.makeText(
+                this,
+                resources.getQuantityString(R.plurals.logs_loaded, loaded, loaded),
+                Toast.LENGTH_SHORT
+            ).show()
         } catch (e: Exception) {
-            Toast.makeText(this, "Error loading logs: ${e.message}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.logs_load_failed, e.message.orEmpty()), Toast.LENGTH_SHORT).show()
         }
     }
 

@@ -36,6 +36,12 @@ class AddLocationRuleDialogFragment : DialogFragment() {
 
     companion object {
         private const val ARG_EDITING_RULE = "editing_rule"
+        private const val STATE_NAME = "state_name"
+        private const val STATE_LATITUDE = "state_latitude"
+        private const val STATE_LONGITUDE = "state_longitude"
+        private const val STATE_RADIUS = "state_radius"
+        private const val STATE_ALBUM_IDS = "state_album_ids"
+        private const val STATE_TRIGGER_ON_ARRIVE = "state_trigger_on_arrive"
         
         fun newInstance(rule: LocationRule? = null): AddLocationRuleDialogFragment {
             val fragment = AddLocationRuleDialogFragment()
@@ -54,8 +60,40 @@ class AddLocationRuleDialogFragment : DialogFragment() {
     
     private fun updateAddButtonState() {
         addButton?.isEnabled = (locationNameEditText?.text?.toString()?.isNotEmpty() == true) &&
-                               (selectedLatitude != 0.0 || selectedLongitude != 0.0) &&
+                               hasLocation &&
                                selectedAlbumIds.isNotEmpty()
+    }
+
+    private val hasLocation: Boolean
+        get() = selectedLatitude != 0.0 || selectedLongitude != 0.0
+
+    private fun showSelectedLocation(view: View?) {
+        view?.findViewById<TextView>(R.id.selected_location_text_view)?.apply {
+            text = getString(R.string.rule_location_selected, context.formatRadius(selectedRadiusMeters))
+            visibility = View.VISIBLE
+        }
+    }
+
+    private fun applyTriggerLabels(triggerSwitch: MaterialSwitch, description: TextView) {
+        if (triggerSwitch.isChecked) {
+            triggerSwitch.setText(R.string.rule_when_arriving)
+            description.setText(R.string.rule_arrive_description)
+        } else {
+            triggerSwitch.setText(R.string.rule_when_leaving)
+            description.setText(R.string.rule_leave_description)
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_NAME, locationNameEditText?.text?.toString().orEmpty())
+        outState.putDouble(STATE_LATITUDE, selectedLatitude)
+        outState.putDouble(STATE_LONGITUDE, selectedLongitude)
+        outState.putFloat(STATE_RADIUS, selectedRadiusMeters)
+        outState.putLongArray(STATE_ALBUM_IDS, selectedAlbumIds.toLongArray())
+        dialogView?.findViewById<MaterialSwitch>(R.id.trigger_switch)?.let {
+            outState.putBoolean(STATE_TRIGGER_ON_ARRIVE, it.isChecked)
+        }
     }
 
     private val mapActivityResultLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -65,16 +103,7 @@ class AddLocationRuleDialogFragment : DialogFragment() {
             selectedLongitude = data?.getDoubleExtra("longitude", 0.0) ?: 0.0
             selectedRadiusMeters = data?.getFloatExtra("radius", 100f) ?: 100f
             
-            // Update location display with radius
-            val radiusText = if (selectedRadiusMeters >= 1000) {
-                String.format("%.1f km", selectedRadiusMeters / 1000)
-            } else {
-                "${selectedRadiusMeters.toInt()} m"
-            }
-            dialogView?.findViewById<TextView>(R.id.selected_location_text_view)?.apply {
-                text = "Location selected (radius: $radiusText)"
-                visibility = View.VISIBLE
-            }
+            showSelectedLocation(dialogView)
             updateAddButtonState()
         }
     }
@@ -95,36 +124,30 @@ class AddLocationRuleDialogFragment : DialogFragment() {
         val noAlbumsTextView = view.findViewById<TextView>(R.id.no_albums_text_view)
         val selectLocationButton = view.findViewById<Button>(R.id.select_location_button)
         
-        // Pre-populate fields if editing
-        editingRule?.let { rule ->
+        // Restore what the user had entered before a configuration change; otherwise
+        // pre-populate from the rule being edited, if any.
+        if (savedInstanceState != null) {
+            locationNameEditText?.setText(savedInstanceState.getString(STATE_NAME, ""))
+            selectedLatitude = savedInstanceState.getDouble(STATE_LATITUDE, 0.0)
+            selectedLongitude = savedInstanceState.getDouble(STATE_LONGITUDE, 0.0)
+            selectedRadiusMeters = savedInstanceState.getFloat(STATE_RADIUS, 100f)
+            selectedAlbumIds.clear()
+            savedInstanceState.getLongArray(STATE_ALBUM_IDS)?.let { selectedAlbumIds.addAll(it.toList()) }
+            triggerSwitch.isChecked = savedInstanceState.getBoolean(STATE_TRIGGER_ON_ARRIVE, true)
+        } else editingRule?.let { rule ->
             locationNameEditText?.setText(rule.locationName)
             selectedLatitude = rule.latitude
             selectedLongitude = rule.longitude
             selectedRadiusMeters = rule.radiusMeters
             selectedAlbumIds.addAll(rule.albumIds)
             triggerSwitch.isChecked = rule.triggerOnArrive
-            
-            // Update location display with radius
-            val radiusText = if (rule.radiusMeters >= 1000) {
-                String.format("%.1f km", rule.radiusMeters / 1000)
-            } else {
-                "${rule.radiusMeters.toInt()} m"
-            }
-            view.findViewById<TextView>(R.id.selected_location_text_view)?.apply {
-                text = "Location selected (radius: $radiusText)"
-                visibility = View.VISIBLE
-            }
         }
+        if (hasLocation) showSelectedLocation(view)
 
         // Set up trigger switch with dynamic labels
-        triggerSwitch.setOnCheckedChangeListener { _, isChecked ->
-            if (isChecked) {
-                triggerSwitch.setText(R.string.rule_when_arriving)
-                triggerDescription.setText(R.string.rule_arrive_description)
-            } else {
-                triggerSwitch.setText(R.string.rule_when_leaving)
-                triggerDescription.setText(R.string.rule_leave_description)
-            }
+        applyTriggerLabels(triggerSwitch, triggerDescription)
+        triggerSwitch.setOnCheckedChangeListener { _, _ ->
+            applyTriggerLabels(triggerSwitch, triggerDescription)
         }
 
         var albums: List<Album> = emptyList()
@@ -135,12 +158,11 @@ class AddLocationRuleDialogFragment : DialogFragment() {
 
         builder.setView(view)
             .setTitle(if (editingRule != null) R.string.edit_location_rule else R.string.new_location_rule)
-            .setPositiveButton(if (editingRule != null) "Save" else "Add") { _, _ ->
+            .setPositiveButton(if (editingRule != null) R.string.save else R.string.add) { _, _ ->
                 val locationName = locationNameEditText?.text.toString()
                 val triggerOnArrive = triggerSwitch.isChecked
 
-                if (locationName.isNotEmpty() && selectedAlbumIds.isNotEmpty() && 
-                    (selectedLatitude != 0.0 || selectedLongitude != 0.0)) {
+                if (locationName.isNotEmpty() && selectedAlbumIds.isNotEmpty() && hasLocation) {
                     val rule = LocationRule(
                         id = editingRule?.id ?: System.currentTimeMillis(),
                         locationName = locationName,
@@ -156,7 +178,7 @@ class AddLocationRuleDialogFragment : DialogFragment() {
                     listener?.onLocationRuleAdded(rule)
                 }
             }
-            .setNegativeButton("Cancel") { _, _ ->
+            .setNegativeButton(R.string.cancel) { _, _ ->
                 dialog?.cancel()
             }
 

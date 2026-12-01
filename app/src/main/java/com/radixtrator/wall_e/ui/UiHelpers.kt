@@ -11,6 +11,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import com.radixtrator.wall_e.AppLogger
 import com.radixtrator.wall_e.MyWallpaperService
+import com.radixtrator.wall_e.R
 
 /**
  * Pads this view by the system bars and display cutout, on top of its own XML padding.
@@ -45,6 +46,11 @@ fun Context.formatClock(hour: Int, minute: Int): String {
     return android.text.format.DateFormat.getTimeFormat(this).format(calendar.time)
 }
 
+/** A geofence radius in the user's locale: "250 m" or "1.5 km". */
+fun Context.formatRadius(meters: Float): String =
+    if (meters >= 1000) getString(R.string.distance_kilometers, meters / 1000)
+    else getString(R.string.distance_meters, meters.toInt())
+
 /**
  * Opens the system live-wallpaper preview with Walley preselected. Some OEM builds ship
  * without that preview activity, so fall back to the plain picker list, then to a message.
@@ -62,11 +68,7 @@ fun Context.openLiveWallpaperPicker() {
             startActivity(Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER))
         } catch (e2: Exception) {
             AppLogger.e("No live wallpaper chooser available", e2)
-            Toast.makeText(
-                this,
-                "Open your wallpaper settings and choose Walley as a live wallpaper",
-                Toast.LENGTH_LONG
-            ).show()
+            Toast.makeText(this, R.string.wallpaper_picker_unavailable, Toast.LENGTH_LONG).show()
         }
     }
 }

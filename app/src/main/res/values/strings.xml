@@ -25,6 +25,7 @@
     <string name="onboarding_notifications_body">Allow notifications so Walley can tell you when an automation rule changes your wallpaper. This is entirely optional.</string>
     <string name="onboarding_enable_notifications">Allow notifications</string>
     <string name="onboarding_page_indicator">Page %1$d of %2$d</string>
+    <string name="wallpaper_picker_unavailable">Open your wallpaper settings and choose Walley as a live wallpaper</string>
 
     <!-- Permissions -->
     <string name="permission_location_title">Location access</string>
@@ -144,6 +145,22 @@
     <string name="rule_when_leaving">When you leave</string>
     <string name="rule_all_day">All day</string>
     <string name="rule_radius">%1$s radius</string>
+    <string name="rule_location_selected">Location selected (radius: %1$s)</string>
+    <string name="distance_meters">%1$d m</string>
+    <string name="distance_kilometers">%1$.1f km</string>
+    <string name="rule_time_start">Start</string>
+    <string name="rule_time_end">End</string>
+    <string name="rule_time_to">to</string>
+    <string name="rule_days_all">All</string>
+    <string name="rule_days_weekdays">Weekdays</string>
+    <string name="rule_days_weekends">Weekends</string>
+    <string name="day_sunday_short">Sun</string>
+    <string name="day_monday_short">Mon</string>
+    <string name="day_tuesday_short">Tue</string>
+    <string name="day_wednesday_short">Wed</string>
+    <string name="day_thursday_short">Thu</string>
+    <string name="day_friday_short">Fri</string>
+    <string name="day_saturday_short">Sat</string>
     <plurals name="rule_album_count">
         <item quantity="one">%d album</item>
         <item quantity="other">%d albums</item>
@@ -173,6 +190,16 @@
     <string name="about_email_subject">Walley feedback</string>
     <string name="about_no_app_for_link">No app available to open this link.</string>
     <string name="about_version">Version %1$s</string>
+    <string name="about_title">About</string>
+    <string name="about_description">A smart wallpaper app that automatically changes your wallpaper based on time and location.</string>
+    <string name="about_section_contact">Contact</string>
+    <string name="about_email_title">Email</string>
+    <string name="about_website_title">Website</string>
+    <string name="about_privacy_policy_summary">How Walley handles your data</string>
+    <string name="about_source_title">Source code</string>
+    <string name="about_copyright" translatable="false">© 2026 Radixtrator</string>
+    <string name="about_made_with">Made with ❤️</string>
+    <string name="about_view_logs">View debug logs</string>
 
     <!-- Activity titles -->
     <string name="map_activity_title">Select location</string>
@@ -182,6 +209,21 @@
     <string name="logs_show_all">Show all</string>
     <string name="logs_clear">Clear</string>
     <string name="logs_app_file">App log file</string>
+    <string name="logs_clear_title">Clear logs?</string>
+    <string name="logs_clear_body">This removes the entries shown here from the device log. It can\'t be undone. The app log file is kept.</string>
+    <string name="logs_cleared">Logs cleared</string>
+    <string name="logs_clear_failed">Couldn\'t clear logs</string>
+    <string name="logs_no_app_file">No app log file found</string>
+    <string name="logs_load_failed">Couldn\'t load logs: %1$s</string>
+    <string name="logs_app_load_failed">Couldn\'t load app logs: %1$s</string>
+    <plurals name="logs_loaded">
+        <item quantity="one">Loaded %d log entry</item>
+        <item quantity="other">Loaded %d log entries</item>
+    </plurals>
+    <plurals name="logs_app_loaded">
+        <item quantity="one">Loaded %d app log entry</item>
+        <item quantity="other">Loaded %d app log entries</item>
+    </plurals>
 
     <!-- Backup / restore -->
     <string name="restore_backup_title">Restore backup</string>
@@ -240,6 +282,8 @@
 
     <!-- Generic -->
     <string name="cancel">Cancel</string>
+    <string name="save">Save</string>
+    <string name="add">Add</string>
 
     <string-array name="image_source_options">
         <item>Single image</item>

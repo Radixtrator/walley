@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Square launcher icon for devices without adaptive icons.
+    Android 8.0+ uses the adaptive icon in mipmap-anydpi-v26; this static vector is the
+    fallback for API 24-25. Keep the artwork in step with drawable/ic_launcher_foreground.xml.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#242424"
+        android:pathData="M24,4h60a20,20 0,0 1,20 20v60a20,20 0,0 1,-20 20h-60a20,20 0,0 1,-20 -20v-60a20,20 0,0 1,20 -20z" />
+    <!-- Foreground artwork, scaled up from the adaptive-icon safe zone to fill the icon. -->
+    <group
+        android:pivotX="53.25"
+        android:pivotY="52.5"
+        android:scaleX="1.45"
+        android:scaleY="1.45"
+        android:translateX="0.75"
+        android:translateY="1.5">
+        <path
+            android:pathData="M40,35 L62,35 Q64.5,35 64.5,37.5 L64.5,59.5 Q64.5,62 62,62 L40,62 Q37.5,62 37.5,59.5 L37.5,37.5 Q37.5,35 40,35 Z"
+            android:strokeWidth="3.5"
+            android:strokeColor="#F3BF6D"
+            android:fillColor="#00000000" />
+        <!-- Middle frame (green) -->
+        <path
+            android:pathData="M36,39 L58,39 Q60.5,39 60.5,41.5 L60.5,63.5 Q60.5,66 58,66 L36,66 Q33.5,66 33.5,63.5 L33.5,41.5 Q33.5,39 36,39 Z"
+            android:strokeWidth="3.5"
+            android:strokeColor="#83C896"
+            android:fillColor="#242424"
+            android:fillAlpha="0.05" />
+        <!-- Front frame fill (blue sky background) -->
+        <path
+            android:pathData="M32,43 L54,43 Q56.5,43 56.5,45.5 L56.5,67.5 Q56.5,70 54,70 L32,70 Q29.5,70 29.5,67.5 L29.5,45.5 Q29.5,43 32,43 Z"
+            android:fillColor="#92BAE7" />
+        <!-- Sun (yellow circle) -->
+        <path
+            android:pathData="M43,52 m-2.5,0 a2.5,2.5 0 1,1 5,0 a2.5,2.5 0 1,1 -5,0"
+            android:fillColor="#FDD166" />
+        <!-- Hills (green) - clipped by frame -->
+        <path
+            android:pathData="M29.5,70 L39,61 L45,66 L53,56 L56.5,60 L56.5,67.5 Q56.5,70 54,70 L32,70 Q29.5,70 29.5,67.5 Z"
+            android:fillColor="#83C896" />
+        <!-- Front frame stroke (blue border) -->
+        <path
+            android:pathData="M32,43 L54,43 Q56.5,43 56.5,45.5 L56.5,67.5 Q56.5,70 54,70 L32,70 Q29.5,70 29.5,67.5 L29.5,45.5 Q29.5,43 32,43 Z"
+            android:strokeWidth="3.5"
+            android:strokeColor="#70A2DD"
+            android:fillColor="#00000000" />
+        <!-- Circular arrow path -->
+        <path
+            android:pathData="M65,69 Q70,69 72,64 Q73,60 73,57"
+            android:strokeWidth="3.5"
+            android:strokeColor="#70A2DD"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:fillColor="#00000000" />
+        <!-- Arrow head -->
+        <path
+            android:pathData="M73,51 L69,58 L77,58 Z"
+            android:fillColor="#70A2DD"
+            android:strokeWidth="2"
+            android:strokeColor="#70A2DD"
+            android:strokeLineJoin="round" />
+    </group>
+</vector>

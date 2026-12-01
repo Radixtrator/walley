@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <androidx.coordinatorlayout.widget.CoordinatorLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:fitsSystemWindows="true">
@@ -14,8 +15,8 @@
             android:id="@+id/toolbar"
             android:layout_width="match_parent"
             android:layout_height="?attr/actionBarSize"
-            app:title="About"
-            app:navigationIcon="?attr/homeAsUpIndicator" />
+            app:navigationIcon="?attr/homeAsUpIndicator"
+            app:title="@string/about_title" />
 
     </com.google.android.material.appbar.AppBarLayout>
 
@@ -28,195 +29,249 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:gravity="center_horizontal"
-            android:padding="32dp">
+            android:paddingBottom="@dimen/spacing_l">
 
-            <!-- App Icon -->
-            <ImageView
-                android:id="@+id/app_icon"
-                android:layout_width="120dp"
-                android:layout_height="120dp"
-                android:layout_marginTop="32dp"
-                android:src="@mipmap/ic_launcher"
-                android:contentDescription="App Icon" />
-
-            <!-- App Name -->
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="24dp"
-                android:text="@string/app_name"
-                android:textAppearance="?attr/textAppearanceHeadlineMedium" />
-
-            <!-- Version -->
-            <TextView
-                android:id="@+id/version_text"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="Version 1.0.0"
-                android:textAppearance="?attr/textAppearanceBodyMedium"
-                android:textColor="?attr/colorOnSurfaceVariant" />
-
-            <!-- Description -->
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="32dp"
-                android:text="A smart wallpaper app that automatically changes your wallpaper based on time and location."
-                android:textAppearance="?attr/textAppearanceBodyLarge"
-                android:textAlignment="center"
-                android:lineSpacingMultiplier="1.3" />
-
-            <!-- Divider -->
-            <View
-                android:layout_width="match_parent"
-                android:layout_height="1dp"
-                android:layout_marginTop="32dp"
-                android:layout_marginBottom="24dp"
-                android:background="?android:attr/listDivider" />
-
-            <!-- Contact Section -->
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Contact"
-                android:textAppearance="?attr/textAppearanceTitleMedium" />
-
-            <!-- Email -->
+            <!-- Header -->
             <LinearLayout
-                android:id="@+id/email_row"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:padding="12dp"
-                android:background="?attr/selectableItemBackground">
+                android:gravity="center_horizontal"
+                android:orientation="vertical"
+                android:paddingHorizontal="@dimen/spacing_l"
+                android:paddingTop="@dimen/spacing_l">
 
                 <ImageView
-                    android:layout_width="24dp"
-                    android:layout_height="24dp"
-                    android:src="@drawable/ic_mail"
-                    android:contentDescription="Email" />
+                    android:id="@+id/app_icon"
+                    android:layout_width="96dp"
+                    android:layout_height="96dp"
+                    android:importantForAccessibility="no"
+                    android:src="@mipmap/ic_launcher" />
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="16dp"
-                    android:text="@string/about_contact_email"
+                    android:layout_marginTop="@dimen/spacing_m"
+                    android:text="@string/app_name"
+                    android:textAppearance="?attr/textAppearanceHeadlineMedium" />
+
+                <TextView
+                    android:id="@+id/version_text"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/spacing_xs"
+                    android:textAppearance="?attr/textAppearanceBodyMedium"
+                    android:textColor="?attr/colorOnSurfaceVariant"
+                    tools:text="Version 1.2.0" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/spacing_m"
+                    android:lineSpacingMultiplier="1.2"
+                    android:text="@string/about_description"
+                    android:textAlignment="center"
                     android:textAppearance="?attr/textAppearanceBodyLarge" />
+            </LinearLayout>
+
+            <!-- Contact -->
+            <TextView
+                style="@style/Widget.WallE.SectionHeader"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/spacing_s"
+                android:text="@string/about_section_contact" />
+
+            <!-- Email -->
+            <LinearLayout
+                android:id="@+id/email_row"
+                style="@style/Widget.WallE.ListItem"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
+
+                <ImageView
+                    style="@style/Widget.WallE.ListItem.Icon"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_mail" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/spacing_m"
+                    android:layout_marginEnd="@dimen/spacing_m"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        style="@style/Widget.WallE.ListItem.Title"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/about_email_title" />
+
+                    <TextView
+                        style="@style/Widget.WallE.ListItem.Supporting"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/about_contact_email" />
+                </LinearLayout>
+
+                <ImageView
+                    style="@style/Widget.WallE.ListItem.Icon"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_open_in_new" />
 
             </LinearLayout>
 
             <!-- Website -->
             <LinearLayout
                 android:id="@+id/website_row"
+                style="@style/Widget.WallE.ListItem"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:padding="12dp"
-                android:background="?attr/selectableItemBackground">
+                android:layout_height="wrap_content">
 
                 <ImageView
-                    android:layout_width="24dp"
-                    android:layout_height="24dp"
-                    android:src="@drawable/ic_language"
-                    android:contentDescription="Website" />
+                    style="@style/Widget.WallE.ListItem.Icon"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_language" />
 
-                <TextView
-                    android:layout_width="wrap_content"
+                <LinearLayout
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="16dp"
-                    android:text="@string/about_website_display"
-                    android:textAppearance="?attr/textAppearanceBodyLarge" />
+                    android:layout_marginStart="@dimen/spacing_m"
+                    android:layout_marginEnd="@dimen/spacing_m"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        style="@style/Widget.WallE.ListItem.Title"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/about_website_title" />
+
+                    <TextView
+                        style="@style/Widget.WallE.ListItem.Supporting"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/about_website_display" />
+                </LinearLayout>
+
+                <ImageView
+                    style="@style/Widget.WallE.ListItem.Icon"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_open_in_new" />
 
             </LinearLayout>
 
             <!-- Privacy policy: Play requires a reachable policy URL for apps using location -->
             <LinearLayout
                 android:id="@+id/privacy_row"
+                style="@style/Widget.WallE.ListItem"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:padding="12dp"
-                android:background="?attr/selectableItemBackground">
+                android:layout_height="wrap_content">
 
                 <ImageView
-                    android:layout_width="24dp"
-                    android:layout_height="24dp"
-                    android:src="@drawable/ic_shield"
-                    android:importantForAccessibility="no" />
+                    style="@style/Widget.WallE.ListItem.Icon"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_shield" />
 
-                <TextView
-                    android:layout_width="wrap_content"
+                <LinearLayout
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="16dp"
-                    android:text="@string/about_privacy_policy"
-                    android:textAppearance="?attr/textAppearanceBodyLarge" />
+                    android:layout_marginStart="@dimen/spacing_m"
+                    android:layout_marginEnd="@dimen/spacing_m"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        style="@style/Widget.WallE.ListItem.Title"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/about_privacy_policy" />
+
+                    <TextView
+                        style="@style/Widget.WallE.ListItem.Supporting"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/about_privacy_policy_summary" />
+                </LinearLayout>
+
+                <ImageView
+                    style="@style/Widget.WallE.ListItem.Icon"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_open_in_new" />
 
             </LinearLayout>
 
-            <!-- GitHub -->
+            <!-- Source code -->
             <LinearLayout
                 android:id="@+id/github_row"
+                style="@style/Widget.WallE.ListItem"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:padding="12dp"
-                android:background="?attr/selectableItemBackground">
+                android:layout_height="wrap_content">
 
                 <ImageView
-                    android:layout_width="24dp"
-                    android:layout_height="24dp"
-                    android:src="@drawable/ic_code"
-                    android:contentDescription="GitHub" />
+                    style="@style/Widget.WallE.ListItem.Icon"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_code" />
 
-                <TextView
-                    android:layout_width="wrap_content"
+                <LinearLayout
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="16dp"
-                    android:text="@string/about_github_display"
-                    android:textAppearance="?attr/textAppearanceBodyLarge" />
+                    android:layout_marginStart="@dimen/spacing_m"
+                    android:layout_marginEnd="@dimen/spacing_m"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        style="@style/Widget.WallE.ListItem.Title"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/about_source_title" />
+
+                    <TextView
+                        style="@style/Widget.WallE.ListItem.Supporting"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/about_github_display" />
+                </LinearLayout>
+
+                <ImageView
+                    style="@style/Widget.WallE.ListItem.Icon"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_open_in_new" />
 
             </LinearLayout>
 
-            <!-- Divider -->
-            <View
+            <com.google.android.material.divider.MaterialDivider
                 android:layout_width="match_parent"
-                android:layout_height="1dp"
-                android:layout_marginTop="24dp"
-                android:layout_marginBottom="24dp"
-                android:background="?android:attr/listDivider" />
+                android:layout_height="wrap_content"
+                android:layout_marginVertical="@dimen/spacing_m" />
 
-            <!-- Copyright -->
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="© 2026 Radixtrator"
+                android:layout_gravity="center_horizontal"
+                android:text="@string/about_copyright"
                 android:textAppearance="?attr/textAppearanceBodyMedium"
                 android:textColor="?attr/colorOnSurfaceVariant" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="Made with ❤️"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginTop="@dimen/spacing_xs"
+                android:text="@string/about_made_with"
                 android:textAppearance="?attr/textAppearanceBodyMedium"
                 android:textColor="?attr/colorOnSurfaceVariant" />
 
-            <!-- Debug Logs Button -->
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/viewLogsButton"
+                style="@style/Widget.Material3.Button.OutlinedButton.Icon"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="32dp"
-                android:layout_marginBottom="32dp"
-                android:text="View Debug Logs"
-                style="@style/Widget.Material3.Button.OutlinedButton" />
+                android:layout_gravity="center_horizontal"
+                android:layout_marginTop="@dimen/spacing_l"
+                android:text="@string/about_view_logs"
+                app:icon="@drawable/ic_info" />
 
         </LinearLayout>
 

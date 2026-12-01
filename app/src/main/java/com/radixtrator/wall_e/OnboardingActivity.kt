@@ -1,6 +1,9 @@
 package com.radixtrator.wall_e
 
+import android.animation.ArgbEvaluator
+import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.drawable.GradientDrawable
 import android.content.Intent
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -13,6 +16,7 @@ import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
+import android.view.animation.PathInterpolator
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.color.MaterialColors
@@ -127,7 +131,7 @@ class OnboardingActivity : AppCompatActivity() {
         binding.onboardingPager.adapter = OnboardingAdapter(pages)
 
         setupDotIndicators()
-        updateDotIndicators(0)
+        updateDotIndicators(binding.onboardingPager.currentItem, animate = false)
 
         binding.onboardingPager.registerOnPageChangeCallback(
             object : ViewPager2.OnPageChangeCallback() {
@@ -144,36 +148,70 @@ class OnboardingActivity : AppCompatActivity() {
         )
     }
 
+    /**
+     * Builds the page indicator: one small dot per page, with the current page drawn as a
+     * wider pill in the primary colour (the Material 3 carousel/pager indicator look).
+     */
     private fun setupDotIndicators() {
         val dotsContainer = binding.dotsIndicator
         dotsContainer.removeAllViews()
 
-        val size = (10 * resources.displayMetrics.density).toInt()
-        val margin = (6 * resources.displayMetrics.density).toInt()
+        val dotSize = resources.getDimensionPixelSize(R.dimen.indicator_dot_size)
+        val spacing = resources.getDimensionPixelSize(R.dimen.indicator_spacing)
 
         for (i in pages.indices) {
             val dot = View(this).apply {
-                layoutParams = LinearLayout.LayoutParams(size, size).apply {
-                    setMargins(margin, 0, margin, 0)
+                layoutParams = LinearLayout.LayoutParams(dotSize, dotSize).apply {
+                    marginStart = spacing
+                    marginEnd = spacing
                 }
-                background = android.graphics.drawable.GradientDrawable().apply {
-                    shape = android.graphics.drawable.GradientDrawable.OVAL
-                    setColor(if (i == 0) activeDotColor() else inactiveDotColor())
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dotSize / 2f
+                    setColor(inactiveDotColor())
                 }
             }
             dotsContainer.addView(dot)
         }
     }
 
-    private fun updateDotIndicators(selectedPosition: Int) {
+    private fun updateDotIndicators(selectedPosition: Int, animate: Boolean = true) {
         val dotsContainer = binding.dotsIndicator
         val activeColor = activeDotColor()
         val inactiveColor = inactiveDotColor()
+        val dotSize = resources.getDimensionPixelSize(R.dimen.indicator_dot_size)
+        val pillWidth = resources.getDimensionPixelSize(R.dimen.indicator_pill_width)
 
         for (i in 0 until dotsContainer.childCount) {
-            val drawable = dotsContainer.getChildAt(i).background
-                as? android.graphics.drawable.GradientDrawable
-            drawable?.setColor(if (i == selectedPosition) activeColor else inactiveColor)
+            val dot = dotsContainer.getChildAt(i)
+            val drawable = dot.background as? GradientDrawable ?: continue
+            val selected = i == selectedPosition
+            val targetWidth = if (selected) pillWidth else dotSize
+            val targetColor = if (selected) activeColor else inactiveColor
+
+            (dot.getTag(R.id.dots_indicator) as? ValueAnimator)?.cancel()
+            val startWidth = dot.layoutParams.width
+            val startColor = drawable.color?.defaultColor ?: inactiveColor
+            if (!animate || (startWidth == targetWidth && startColor == targetColor)) {
+                dot.layoutParams = dot.layoutParams.apply { width = targetWidth }
+                drawable.setColor(targetColor)
+                continue
+            }
+
+            val evaluator = ArgbEvaluator()
+            val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = resources.getInteger(android.R.integer.config_shortAnimTime).toLong()
+                interpolator = PathInterpolator(0.4f, 0f, 0.2f, 1f)
+                addUpdateListener { anim ->
+                    val f = anim.animatedFraction
+                    dot.layoutParams = dot.layoutParams.apply {
+                        width = (startWidth + (targetWidth - startWidth) * f).toInt()
+                    }
+                    drawable.setColor(evaluator.evaluate(f, startColor, targetColor) as Int)
+                }
+            }
+            dot.setTag(R.id.dots_indicator, animator)
+            animator.start()
         }
 
         binding.onboardingPager.contentDescription =
@@ -189,7 +227,7 @@ class OnboardingActivity : AppCompatActivity() {
 
     private fun inactiveDotColor(): Int = MaterialColors.getColor(
         binding.root,
-        com.google.android.material.R.attr.colorOutline
+        com.google.android.material.R.attr.colorOutlineVariant
     )
 
     private fun setupButtons() {

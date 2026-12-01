@@ -38,6 +38,19 @@ class AddTimeRuleDialogFragment : DialogFragment() {
 
     companion object {
         private const val ARG_EDITING_RULE = "editing_rule"
+        private const val STATE_NAME = "state_name"
+        private const val STATE_START_HOUR = "state_start_hour"
+        private const val STATE_START_MINUTE = "state_start_minute"
+        private const val STATE_END_HOUR = "state_end_hour"
+        private const val STATE_END_MINUTE = "state_end_minute"
+        private const val STATE_DAYS = "state_days"
+        private const val STATE_ALBUM_IDS = "state_album_ids"
+
+        /** Chip ids in Calendar.DAY_OF_WEEK order (1 = Sunday … 7 = Saturday). */
+        private val DAY_CHIP_IDS = intArrayOf(
+            R.id.chip_sunday, R.id.chip_monday, R.id.chip_tuesday, R.id.chip_wednesday,
+            R.id.chip_thursday, R.id.chip_friday, R.id.chip_saturday
+        )
         
         fun newInstance(rule: TimeRule? = null): AddTimeRuleDialogFragment {
             val fragment = AddTimeRuleDialogFragment()
@@ -61,6 +74,17 @@ class AddTimeRuleDialogFragment : DialogFragment() {
     }
     
     private fun formatTime(hour: Int, minute: Int): String = requireContext().formatClock(hour, minute)
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_NAME, ruleNameEditText?.text?.toString().orEmpty())
+        outState.putInt(STATE_START_HOUR, startHour)
+        outState.putInt(STATE_START_MINUTE, startMinute)
+        outState.putInt(STATE_END_HOUR, endHour)
+        outState.putInt(STATE_END_MINUTE, endMinute)
+        outState.putIntArray(STATE_DAYS, getSelectedDays().toIntArray())
+        outState.putLongArray(STATE_ALBUM_IDS, selectedAlbumIds.toLongArray())
+    }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         // Get the rule being edited, if any
@@ -91,8 +115,21 @@ class AddTimeRuleDialogFragment : DialogFragment() {
         val selectWeekdaysButton = view.findViewById<Button>(R.id.select_weekdays_button)
         val selectWeekendsButton = view.findViewById<Button>(R.id.select_weekends_button)
         
-        // Pre-populate fields if editing
-        editingRule?.let { rule ->
+        // Restore what the user had entered before a configuration change; otherwise
+        // pre-populate from the rule being edited, if any.
+        if (savedInstanceState != null) {
+            ruleNameEditText?.setText(savedInstanceState.getString(STATE_NAME, ""))
+            startHour = savedInstanceState.getInt(STATE_START_HOUR, startHour)
+            startMinute = savedInstanceState.getInt(STATE_START_MINUTE, startMinute)
+            endHour = savedInstanceState.getInt(STATE_END_HOUR, endHour)
+            endMinute = savedInstanceState.getInt(STATE_END_MINUTE, endMinute)
+            selectedAlbumIds.clear()
+            savedInstanceState.getLongArray(STATE_ALBUM_IDS)?.let { selectedAlbumIds.addAll(it.toList()) }
+            val days = savedInstanceState.getIntArray(STATE_DAYS)?.toSet() ?: emptySet()
+            DAY_CHIP_IDS.forEachIndexed { index, id ->
+                view.findViewById<Chip>(id).isChecked = (index + 1) in days
+            }
+        } else editingRule?.let { rule ->
             ruleNameEditText?.setText(rule.ruleName)
             startHour = rule.startHour
             startMinute = rule.startMinute
@@ -180,7 +217,7 @@ class AddTimeRuleDialogFragment : DialogFragment() {
 
         builder.setView(view)
             .setTitle(if (editingRule != null) R.string.edit_time_rule else R.string.new_time_rule)
-            .setPositiveButton(if (editingRule != null) "Save" else "Add") { _, _ ->
+            .setPositiveButton(if (editingRule != null) R.string.save else R.string.add) { _, _ ->
                 val ruleName = ruleNameEditText?.text.toString()
                 val selectedDays = getSelectedDays()
 
@@ -200,7 +237,7 @@ class AddTimeRuleDialogFragment : DialogFragment() {
                     (parentFragment as? AddTimeRuleDialogListener)?.onTimeRuleAdded(rule)
                 }
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(R.string.cancel, null)
 
         val dialog = builder.create()
         
@@ -236,12 +273,11 @@ class AddTimeRuleDialogFragment : DialogFragment() {
                 )
                 albumListView.adapter = adapter
                 
-                // Pre-select albums if editing
+                // Re-check the current selection (from the edited rule or restored state).
                 albums.forEachIndexed { index, album ->
-                    if (album.id in selectedAlbumIds) {
-                        albumListView.setItemChecked(index, true)
-                    }
+                    albumListView.setItemChecked(index, album.id in selectedAlbumIds)
                 }
+                updateAddButtonState()
                 
                 albumListView.setOnItemClickListener { _, _, position, _ ->
                     val album = albums[position]
@@ -263,13 +299,9 @@ class AddTimeRuleDialogFragment : DialogFragment() {
     private fun getSelectedDays(): List<Int> {
         val days = mutableListOf<Int>()
         dialogView?.let { view ->
-            if (view.findViewById<Chip>(R.id.chip_sunday).isChecked) days.add(1)
-            if (view.findViewById<Chip>(R.id.chip_monday).isChecked) days.add(2)
-            if (view.findViewById<Chip>(R.id.chip_tuesday).isChecked) days.add(3)
-            if (view.findViewById<Chip>(R.id.chip_wednesday).isChecked) days.add(4)
-            if (view.findViewById<Chip>(R.id.chip_thursday).isChecked) days.add(5)
-            if (view.findViewById<Chip>(R.id.chip_friday).isChecked) days.add(6)
-            if (view.findViewById<Chip>(R.id.chip_saturday).isChecked) days.add(7)
+            DAY_CHIP_IDS.forEachIndexed { index, id ->
+                if (view.findViewById<Chip>(id).isChecked) days.add(index + 1)
+            }
         }
         return days
     }

@@ -50,11 +50,7 @@ class LocationRuleAdapter(
                 else com.radixtrator.wall_e.R.string.rule_when_leaving
             )
 
-            val radiusText = if (rule.radiusMeters >= 1000) {
-                String.format(java.util.Locale.getDefault(), "%.1f km", rule.radiusMeters / 1000)
-            } else {
-                "${rule.radiusMeters.toInt()} m"
-            }
+            val radiusText = binding.root.context.formatRadius(rule.radiusMeters)
             binding.albumInfo.text = res.getQuantityString(
                 com.radixtrator.wall_e.R.plurals.rule_album_count, rule.albumIds.size, rule.albumIds.size
             ) + " · " + res.getString(com.radixtrator.wall_e.R.string.rule_radius, radiusText)

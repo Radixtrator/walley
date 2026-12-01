@@ -331,6 +331,7 @@ class SettingsFragment : Fragment() {
         val currentWallpaperUri = settingsPrefs.getString("current_wallpaper_uri", null)
 
         if (currentWallpaperUri == null) {
+            Glide.with(this).clear(binding.currentWallpaperThumbnail)
             binding.currentWallpaperThumbnail.scaleType = android.widget.ImageView.ScaleType.CENTER
             binding.currentWallpaperThumbnail.setImageResource(R.drawable.ic_image)
             binding.currentWallpaperInfo.text = getString(R.string.no_wallpaper_set)
@@ -341,9 +342,9 @@ class SettingsFragment : Fragment() {
 
         val uri = Uri.parse(currentWallpaperUri)
         binding.currentWallpaperThumbnail.scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+        // No fixed override: Glide sizes the decode to the full-width 16:9 preview.
         Glide.with(this)
             .load(uri)
-            .override(192, 192)
             .centerCrop()
             .into(binding.currentWallpaperThumbnail)
 

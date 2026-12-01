@@ -1,3 +1,15 @@
 <resources>
-    <dimen name="fab_margin">16dp</dimen>
+    <!-- Spacing scale (4dp grid). -->
+    <dimen name="spacing_xs">4dp</dimen>
+    <dimen name="spacing_s">8dp</dimen>
+    <dimen name="spacing_m">16dp</dimen>
+    <dimen name="spacing_l">24dp</dimen>
+
+    <!-- Minimum height of a tappable list row (M3 one/two-line list item). -->
+    <dimen name="list_item_min_height">56dp</dimen>
+
+    <!-- Onboarding page indicator. -->
+    <dimen name="indicator_dot_size">8dp</dimen>
+    <dimen name="indicator_pill_width">24dp</dimen>
+    <dimen name="indicator_spacing">4dp</dimen>
 </resources>
