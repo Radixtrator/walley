@@ -10,6 +10,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
@@ -26,11 +27,14 @@ import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import androidx.core.content.ContextCompat
+import androidx.exifinterface.media.ExifInterface
 import com.radixtrator.wall_e.data.Album
 import com.radixtrator.wall_e.data.ScreenKind
+import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import kotlin.random.Random
 
 class MyWallpaperService : WallpaperService() {
 
@@ -43,9 +47,12 @@ class MyWallpaperService : WallpaperService() {
         // screen mirror each other.
         private val sharedCurrentImageUris = mutableMapOf<ScreenKind, String>()
         private val engines = mutableListOf<MyWallpaperEngine>()
-        
-        // Keep handler for UI updates and short delays, but use Foreground Service for main timer
-        private val sharedHandler = Handler(Looper.getMainLooper())
+
+        /** Tries per scheduled advance before giving up and backing off. */
+        private const val MAX_ADVANCE_ATTEMPTS = 3
+
+        /** Longest a failing slideshow waits between attempts. */
+        private const val MAX_FAILURE_BACKOFF_MS = 30 * 60 * 1000L
 
         /**
          * Serialises off-main-thread image decoding for every engine.
@@ -73,18 +80,23 @@ class MyWallpaperService : WallpaperService() {
         fun hasEngineOnScreen(): Boolean = synchronized(engines) { engines.any { it.isOnScreen() } }
 
         /**
-         * The engine a timer tick should drive.
+         * The one engine allowed to advance the slideshow for screens of [kind].
          *
-         * Preview engines and engines whose surface has gone away still sit in [engines] for a
-         * while, and driving one of those means the tick is silently lost — the visible engine
-         * keeps showing whatever it had. Prefer an engine that is actually on screen.
-         *
-         * Callers must already hold the [engines] lock.
+         * Two engines can be on screen at once (a preview over the home screen, say), and if
+         * both ticked, each would advance the queue and the slideshow would skip. Only this one
+         * advances; the others follow it through [MyWallpaperEngine.syncTransitionToOtherEngines].
+         * Engines that are not on screen never own the tick — driving one of those means the
+         * tick is silently lost while the visible engine keeps showing whatever it had.
          */
-        private fun primaryEngine(): MyWallpaperEngine? =
-            engines.firstOrNull { it.isOnScreen() }
-                ?: engines.lastOrNull { it.hasLiveSurface() }
-                ?: engines.lastOrNull()
+        private fun tickOwnerFor(kind: ScreenKind): MyWallpaperEngine? = synchronized(engines) {
+            val onScreen = engines.filter { it.screenKind == kind && it.isOnScreen() }
+            onScreen.firstOrNull { !it.isPreview } ?: onScreen.firstOrNull()
+        }
+
+        /** The tick owner of every kind of screen that currently has one. */
+        private fun tickOwners(): List<MyWallpaperEngine> = synchronized(engines) {
+            engines.map { it.screenKind }.distinct().mapNotNull { tickOwnerFor(it) }
+        }
 
         /**
          * Helper to notify the WallpaperService that albums have changed.
@@ -112,17 +124,37 @@ class MyWallpaperService : WallpaperService() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (level < TRIM_MEMORY_RUNNING_LOW) return
-        synchronized(engines) {
-            engines.forEach { it.discardPreload() }
-        }
+        // Copy first: discarding can restart an advance, which must not run under the lock.
+        synchronized(engines) { engines.toList() }.forEach { it.discardPreload() }
         Log.d("WallE", "onTrimMemory($level): released preloaded images")
     }
 
     private inner class MyWallpaperEngine : Engine() {
 
         private var currentDrawable: Drawable? = null
+
+        /** The image [currentDrawable] was decoded from, so an unchanged image is not re-decoded. */
+        private var currentImageUri: String? = null
+
+        // The lock-screen blur of the current image, kept until the image or the strength
+        // changes. Building it is the expensive part, and the screen turns on and off far more
+        // often than the image changes.
         private var cachedBlurredBitmap: Bitmap? = null
+        private var cachedBlurDrawable: BitmapDrawable? = null
+        private var cachedBlurSource: Bitmap? = null
+        private var cachedBlurStrength = -1f
+
         private val handler = Handler(Looper.getMainLooper())
+
+        /**
+         * Receives finished background decodes. Separate from [handler] on purpose: that one is
+         * drained when the surface goes away, and a dropped result would leave its bookkeeping
+         * (an advance or preload "in flight") stuck forever.
+         */
+        private val resultHandler = Handler(Looper.getMainLooper())
+
+        /** Set in [onDestroy]; a decode that finishes after this recycles its bitmap instead. */
+        private var engineDestroyed = false
         private var slideshowImages = mutableListOf<String>()
 
         /** Which kind of screen this engine draws on; decides which albums it shows. */
@@ -215,7 +247,12 @@ class MyWallpaperService : WallpaperService() {
         // preloadNextImage for why this exists.
         private var preloadedUri: String? = null
         private var preloadedDrawable: Drawable? = null
-        private var preloadInFlight = false
+
+        /** The image a preload has taken off the queue and is still decoding, if any. */
+        private var preloadInFlightUri: String? = null
+
+        /** Bumped whenever a preload is discarded, so a decode still running for it is dropped. */
+        private var preloadToken = 0
 
         /**
          * Bumped on every queue reset, so a decode that was already running when the queue
@@ -223,11 +260,41 @@ class MyWallpaperService : WallpaperService() {
          */
         private var queueGeneration = 0
 
-        /** Whether this engine can still draw — see [primaryEngine]. */
+        /** The last image [getNextImage] dealt, so a fresh shuffle does not open with it. */
+        private var lastDealtUri: String? = null
+
+        /** An advance is decoding (or waiting for the preload); a second one must not start. */
+        private var advanceInFlight = false
+
+        /** An advance is waiting for the in-flight preload, which is the image due next. */
+        private var advanceWhenPreloadLands = false
+
+        /** Scheduled advances that found nothing loadable in a row; drives the backoff. */
+        private var consecutiveAdvanceFailures = 0
+
+        /** Scheduled advances are skipped before this time; see [onAdvanceFailed]. */
+        private var retryNotBeforeMs = 0L
+
+        /**
+         * Bumped whenever an image is installed or a new one requested, so an older decode that
+         * finishes late cannot overwrite a newer image.
+         */
+        private var showToken = 0
+
+        /** An image is being decoded for display; draw the fallback meanwhile, don't "recover". */
+        private var showPending = false
+
+        /** A recovery decode is running; see [requestRecovery]. */
+        private var recoveryInFlight = false
+
+        /** Whether this engine can still draw. */
         fun hasLiveSurface(): Boolean = isSurfaceValid
 
         /** Whether this engine is the one the user is currently looking at. */
         fun isOnScreen(): Boolean = isVisible && isSurfaceValid
+
+        /** Whether this engine advances the slideshow for its kind of screen; see [tickOwnerFor]. */
+        private fun isTickOwner(): Boolean = tickOwnerFor(screenKind) === this
 
 
         // Timestamp of the last successful advance. Both the in-engine ticker and the alarm
@@ -268,27 +335,12 @@ class MyWallpaperService : WallpaperService() {
                         // Screen turning off - reset unlock flag
                         isKeyguardGoingAway = false
                         Log.d("WallE", "Screen state changed: ${intent.action}, currentDrawable=${currentDrawable != null}")
-                        
-                        // If drawable is null, try to recover it (respecting cooldown)
-                        if (currentDrawable == null) {
-                            val now = System.currentTimeMillis()
-                            if (recoveryFailCount < maxRecoveryFailsBeforeCooldown ||
-                                (now - lastRecoveryAttemptTime) >= recoveryCooldownMs) {
-                                Log.w("WallE", "Drawable is null on SCREEN_OFF, attempting to reload...")
-                                val currentUri = settingsPrefs.getString("current_wallpaper_uri", null)
-                                if (currentUri != null) {
-                                    currentDrawable = loadDrawableFromUri(currentUri)
-                                    if (currentDrawable != null) recoveryFailCount = 0
-                                } else if (sharedCurrentImageUri != null) {
-                                    syncFromSharedState()
-                                }
-                            }
-                        }
-                        
-                        // Clear cached blur to force regeneration with new state
-                        cachedBlurredBitmap?.recycle()
-                        cachedBlurredBitmap = null
-                        // Multiple redraws with delays to catch keyguard state changes
+
+                        // Recovery decodes in the background (and respects its cooldown).
+                        if (currentDrawable == null) requestRecovery()
+
+                        // The blur cache is keyed on the image, so it is reused rather than
+                        // rebuilt here. Multiple redraws with delays to catch keyguard state changes
                         drawFrame() // Immediate
                         handler.postDelayed({ drawFrame() }, 100)
                         handler.postDelayed({ drawFrame() }, 300)
@@ -297,25 +349,9 @@ class MyWallpaperService : WallpaperService() {
                     Intent.ACTION_SCREEN_ON -> {
                         // Screen on - don't reset flag yet, wait for unlock confirmation
                         Log.d("WallE", "Screen state changed: ${intent.action}, currentDrawable=${currentDrawable != null}")
-                        
-                        // If drawable is null, try to recover it (respecting cooldown)
-                        if (currentDrawable == null) {
-                            val now = System.currentTimeMillis()
-                            if (recoveryFailCount < maxRecoveryFailsBeforeCooldown ||
-                                (now - lastRecoveryAttemptTime) >= recoveryCooldownMs) {
-                                Log.w("WallE", "Drawable is null on SCREEN_ON, attempting to reload...")
-                                val currentUri = settingsPrefs.getString("current_wallpaper_uri", null)
-                                if (currentUri != null) {
-                                    currentDrawable = loadDrawableFromUri(currentUri)
-                                    if (currentDrawable != null) recoveryFailCount = 0
-                                } else if (sharedCurrentImageUri != null) {
-                                    syncFromSharedState()
-                                }
-                            }
-                        }
-                        
-                        cachedBlurredBitmap?.recycle()
-                        cachedBlurredBitmap = null
+
+                        if (currentDrawable == null) requestRecovery()
+
                         drawFrame()
                         handler.postDelayed({ drawFrame() }, 100)
                         handler.postDelayed({ drawFrame() }, 300)
@@ -326,8 +362,6 @@ class MyWallpaperService : WallpaperService() {
                         // User unlocked - ensure isKeyguardGoingAway is set even if onCommand didn't fire
                         isKeyguardGoingAway = true
                         Log.d("WallE", "Screen state changed: ${intent.action} (user unlocked), isKeyguardGoingAway=true, currentDrawable=${currentDrawable != null}")
-                        cachedBlurredBitmap?.recycle()
-                        cachedBlurredBitmap = null
                         drawFrame()
                         handler.postDelayed({ drawFrame() }, 100)
                         handler.postDelayed({ drawFrame() }, 300)
@@ -357,8 +391,7 @@ class MyWallpaperService : WallpaperService() {
                 "blur_lockscreen", "blur_strength" -> {
                     loadSettings()
                     // Clear cached blur if strength changed
-                    cachedBlurredBitmap?.recycle()
-                    cachedBlurredBitmap = null
+                    clearBlurCache()
                     drawFrame()
                 }
             }
@@ -381,18 +414,33 @@ class MyWallpaperService : WallpaperService() {
         private val visibleTickRunnable = object : Runnable {
             override fun run() {
                 if (!isVisible) return
-                executeScheduledUpdate()
-                // With nothing to show there is no countdown to keep; scheduleNextUpdate restarts
-                // the ticker once images come back.
-                if (slideshowImages.isEmpty()) return
+                // Only one engine per kind of screen advances; the rest follow it by sync and
+                // just keep an eye on the deadline in case they become the owner.
+                if (isTickOwner()) {
+                    executeScheduledUpdate()
+                    // With nothing to show there is no countdown to keep; scheduleNextUpdate
+                    // restarts the ticker once images come back.
+                    if (slideshowImages.isEmpty()) return
+                    // An advance still decoding re-posts the ticker when it lands, against the
+                    // deadline it has just moved.
+                    if (advanceInFlight) return
+                }
                 // Re-read the shared deadline rather than assuming a whole interval: the alarm
                 // may have advanced the slideshow while we were off screen.
-                handler.postDelayed(
-                    this,
-                    WallpaperScheduler.remainingMs(applicationContext).coerceAtLeast(1_000L)
-                )
+                handler.postDelayed(this, nextTickDelayMs().coerceAtLeast(1_000L))
             }
         }
+
+        /**
+         * What is left of the shared countdown, or of the failure backoff if that is longer.
+         *
+         * The backoff is kept here as well as pushed into the deadline because
+         * [WallpaperScheduler.remainingMs] pulls any deadline more than one interval away back in.
+         */
+        private fun nextTickDelayMs(): Long = maxOf(
+            WallpaperScheduler.remainingMs(applicationContext),
+            retryNotBeforeMs - System.currentTimeMillis()
+        )
 
         /**
          * (Re)posts the on-screen tick for whatever is left of the shared countdown.
@@ -403,11 +451,8 @@ class MyWallpaperService : WallpaperService() {
          */
         private fun startVisibleTicker() {
             handler.removeCallbacks(visibleTickRunnable)
-            if (isVisible && slideshowImages.isNotEmpty()) {
-                handler.postDelayed(
-                    visibleTickRunnable,
-                    WallpaperScheduler.remainingMs(applicationContext)
-                )
+            if (isVisible && isSurfaceValid && slideshowImages.isNotEmpty()) {
+                handler.postDelayed(visibleTickRunnable, nextTickDelayMs())
             }
         }
 
@@ -415,7 +460,7 @@ class MyWallpaperService : WallpaperService() {
             handler.removeCallbacks(visibleTickRunnable)
         }
 
-        // Called by the shared timer runnable
+        /** Called by the on-screen ticker, and by the alarm/backstop through the global receiver. */
         fun executeScheduledUpdate() {
             Log.d("WallE", "executeScheduledUpdate called - images count: ${slideshowImages.size}")
 
@@ -428,107 +473,125 @@ class MyWallpaperService : WallpaperService() {
                 Log.d("WallE", "executeScheduledUpdate: ignoring duplicate tick")
                 return
             }
+            // Backing off after nothing could be loaded; a double-tap or album change still works.
+            if (now < retryNotBeforeMs) {
+                Log.d("WallE", "executeScheduledUpdate: backing off after failures")
+                return
+            }
             lastAdvanceAtMs = now
 
-            // Health check: ensure current drawable is still valid before proceeding
-            val drawableNeedsRecovery = currentDrawable == null || 
-                (currentDrawable is BitmapDrawable && 
-                 (currentDrawable as BitmapDrawable).bitmap?.isRecycled == true)
-            
-            if (drawableNeedsRecovery) {
-                Log.w("WallE", "executeScheduledUpdate: drawable needs recovery before continuing")
-                AppLogger.w("Scheduled update: drawable invalid, recovering first")
-                
-                // Try to recover the current wallpaper
-                val savedUri = settingsPrefs.getString("current_wallpaper_uri", null)
-                if (savedUri != null) {
-                    val reloadedDrawable = loadDrawableFromUri(savedUri)
-                    if (reloadedDrawable != null) {
-                        currentDrawable = reloadedDrawable
-                        Log.d("WallE", "executeScheduledUpdate: recovered drawable")
-                        // Draw the recovered drawable before proceeding
-                        drawFrame()
-                    }
-                }
-            }
-            
-            if (slideshowImages.isNotEmpty()) {
-                // Try to load the next wallpaper, with retry logic
-                var attempts = 0
-                val maxAttempts = 3 // Try up to 3 images before giving up
-                var newDrawable: Drawable? = null
-                var nextImageUri: String? = null
-
-                // Usually already decoded and waiting, which is the whole point: no disk read on
-                // the main thread at the moment the wallpaper appears.
-                takePreloaded()?.let { (uri, drawable) ->
-                    nextImageUri = uri
-                    newDrawable = drawable
-                }
-
-                while (attempts < maxAttempts && newDrawable == null) {
-                    nextImageUri = getNextImage()
-                    Log.d("WallE", "Attempting to load image (attempt ${attempts + 1}/$maxAttempts): $nextImageUri")
-                    newDrawable = loadDrawableFromUri(nextImageUri)
-                    
-                    if (newDrawable == null) {
-                        Log.e("WallE", "Failed to load drawable for: $nextImageUri, trying next image...")
-                        attempts++
-                    }
-                }
-                
-                // If first 3 attempts failed, try all remaining images
-                if (newDrawable == null && slideshowImages.size > maxAttempts) {
-                    Log.w("WallE", "First $maxAttempts failed, scanning all ${slideshowImages.size} images")
-                    for (uri in slideshowImages) {
-                        val candidate = loadDrawableFromUri(uri)
-                        if (candidate != null) {
-                            newDrawable = candidate
-                            nextImageUri = uri
-                            break
-                        }
-                    }
-                }
-                
-                if (newDrawable != null && nextImageUri != null) {
-                    sharedCurrentImageUri = nextImageUri // Update shared state
-                    startTransition(newDrawable, nextImageUri)
-                    Log.d("WallE", "Successfully loaded and transitioned to: $nextImageUri")
-                    AppLogger.i("Auto-switched to: $nextImageUri")
-
-                    // Save the last switch timestamp
-                    settingsPrefs.edit()
-                        .putLong("last_switch_time", System.currentTimeMillis())
-                        .apply()
-
-                    // Roll the shared deadline forward now that this slot is spent, so every
-                    // timing source lines up on the same next due time.
-                    WallpaperScheduler.scheduleNext(applicationContext)
-
-                    // Get the following image ready while nothing is waiting on it.
-                    preloadNextImage()
-                } else {
-                    Log.e("WallE", "Failed to load any drawable after $maxAttempts attempts, keeping current wallpaper")
-                    AppLogger.w("Failed to load new wallpaper after $maxAttempts attempts")
-                }
-                
-                // No need to call scheduleNextUpdate() here — the timer service's
-                // scheduleAtFixedRate already handles repeating ticks. Calling start()
-                // again would cancel the running timer and reset it unnecessarily.
-            } else {
+            if (slideshowImages.isEmpty()) {
                 Log.w("WallE", "executeScheduledUpdate: No images in slideshow, reloading...")
                 // Try reloading the slideshow images - they might have been cleared temporarily
                 loadSlideshowImages()
                 if (slideshowImages.isNotEmpty()) {
                     Log.d("WallE", "executeScheduledUpdate: Found ${slideshowImages.size} images after reload")
-                    // Schedule next update to try again
                     scheduleNextUpdate()
                 } else {
                     Log.w("WallE", "executeScheduledUpdate: Still no images after reload")
                 }
+                return
+            }
+
+            // A broken current image is recovered in the background; it does not hold up the
+            // advance, which replaces it anyway.
+            if (drawableNeedsRecovery()) requestRecovery()
+
+            advanceSlideshow()
+        }
+
+        /**
+         * Moves to the next image without ever decoding on the main thread.
+         *
+         * Usually the next image is already decoded and waiting (see [preloadNextImage]), which
+         * makes this a pointer swap. If that preload is still decoding, it *is* the image due
+         * next, so we wait for it rather than take the one after it off the queue — doing that
+         * used to show n+1 before n.
+         */
+        private fun advanceSlideshow() {
+            if (slideshowImages.isEmpty() || advanceInFlight) return
+
+            takePreloaded()?.let { (uri, drawable) ->
+                onAdvanced(uri, drawable)
+                return
+            }
+
+            if (preloadInFlightUri != null) {
+                advanceInFlight = true
+                advanceWhenPreloadLands = true
+                return
+            }
+
+            tryAdvance(minOf(MAX_ADVANCE_ATTEMPTS, slideshowImages.size))
+        }
+
+        /** Takes the next image off the queue and decodes it in the background. */
+        private fun tryAdvance(attemptsLeft: Int) {
+            advanceInFlight = true
+            val uri = getNextImage()
+            val generation = queueGeneration
+            decodeAsync(listOf(uri)) { _, drawable ->
+                if (generation != queueGeneration) {
+                    // The image set changed underneath us; whoever reset the queue shows the
+                    // new set's first image, so this one is stale.
+                    recycleDrawable(drawable)
+                    advanceInFlight = false
+                    startVisibleTicker()
+                    return@decodeAsync
+                }
+                when {
+                    drawable != null -> {
+                        advanceInFlight = false
+                        onAdvanced(uri, drawable)
+                    }
+                    attemptsLeft > 1 -> {
+                        Log.e("WallE", "Failed to load ${AppLogger.redact(uri)}, trying next image...")
+                        tryAdvance(attemptsLeft - 1)
+                    }
+                    else -> {
+                        advanceInFlight = false
+                        onAdvanceFailed()
+                    }
+                }
             }
         }
-        
+
+        private fun onAdvanced(uri: String, drawable: Drawable) {
+            consecutiveAdvanceFailures = 0
+            retryNotBeforeMs = 0L
+            showNewImage(uri, drawable)
+            Log.d("WallE", "Successfully loaded and transitioned to: ${AppLogger.redact(uri)}")
+            AppLogger.i("Auto-switched to: ${AppLogger.redact(uri)}")
+
+            // Roll the shared deadline forward now that this slot is spent, so every
+            // timing source lines up on the same next due time.
+            WallpaperScheduler.scheduleNext(applicationContext)
+            startVisibleTicker()
+
+            // Get the following image ready while nothing is waiting on it.
+            preloadNextImage()
+        }
+
+        /**
+         * Nothing could be loaded: keep the current image, and push the deadline out.
+         *
+         * Leaving the deadline where it was meant the on-screen ticker retried every second or
+         * so, forever, whenever every image had become unreadable (a revoked permission, say).
+         * The backoff doubles per failure from the interval (at least 30 s) up to 30 minutes.
+         * An album change resets it, since that restarts the countdown anyway.
+         */
+        private fun onAdvanceFailed() {
+            consecutiveAdvanceFailures++
+            val base = maxOf(slideshowInterval, 30_000L)
+            val shift = (consecutiveAdvanceFailures - 1).coerceIn(0, 6)
+            val backoff = maxOf(slideshowInterval, minOf(base shl shift, MAX_FAILURE_BACKOFF_MS))
+            Log.e("WallE", "No image could be loaded, keeping current wallpaper; retry in ${backoff}ms")
+            AppLogger.w("Failed to load a new wallpaper ($consecutiveAdvanceFailures in a row), retrying in ${backoff / 1000}s")
+            retryNotBeforeMs = System.currentTimeMillis() + backoff
+            WallpaperScheduler.postpone(applicationContext, backoff)
+            startVisibleTicker()
+        }
+
         /**
          * Advances immediately if the wallpaper is overdue, called as it comes back on screen.
          *
@@ -541,6 +604,8 @@ class MyWallpaperService : WallpaperService() {
          */
         private fun catchUpIfOverdue() {
             if (slideshowImages.isEmpty()) return
+            // Another engine on this kind of screen does the advancing; we follow it.
+            if (!isTickOwner()) return
 
             val lastSwitchAt = settingsPrefs.getLong("last_switch_time", 0L)
             if (lastSwitchAt == 0L) return // never switched, so nothing is owed
@@ -565,8 +630,10 @@ class MyWallpaperService : WallpaperService() {
             val previousImages = slideshowImages.toList()
             loadSlideshowImages()
 
-            // Reset recovery cooldown since album data changed
+            // Reset recovery cooldown and failure backoff since album data changed
             recoveryFailCount = 0
+            consecutiveAdvanceFailures = 0
+            retryNotBeforeMs = 0L
 
             if (slideshowImages == previousImages) {
                 AppLogger.d("Albums changed but the slideshow set is unchanged, keeping queue")
@@ -585,33 +652,33 @@ class MyWallpaperService : WallpaperService() {
             AppLogger.i("Albums reloaded: ${slideshowImages.size} images in new slideshow")
             resetQueue()
 
-            // Load and display the first image from the new album set
+            // Show the first image of the new album set once it is decoded; the old image stays
+            // on screen until then.
             val firstImageUri = getNextImage()
-            val newDrawable = loadDrawableFromUri(firstImageUri)
-
-            if (newDrawable != null) {
-                sharedCurrentImageUri = firstImageUri
-                // startTransition persists current_wallpaper_uri, so a later recovery cannot
-                // resurrect an image from the album set we just left.
-                startTransition(newDrawable, firstImageUri)
-                AppLogger.i("Switched to new album set")
-            } else {
-                AppLogger.e("Failed to load first image of the new album set")
-            }
+            showImageAsync(
+                firstImageUri,
+                onFailure = { AppLogger.e("Failed to load first image of the new album set") },
+                onSuccess = { drawable ->
+                    // showNewImage persists current_wallpaper_uri, so a later recovery cannot
+                    // resurrect an image from the album set we just left.
+                    showNewImage(firstImageUri, drawable)
+                    AppLogger.i("Switched to new album set")
+                }
+            )
 
             // The new set deserves a full interval on screen, so reset rather than resume.
             WallpaperScheduler.restart(applicationContext)
             startVisibleTicker()
             preloadNextImage()
         }
-        
+
         private fun scheduleNextUpdate() {
             // Every engine may call this; the alarm is keyed on a single PendingIntent, so
             // repeat calls replace rather than stack.
 
             Log.d("WallE", "scheduleNextUpdate: slideshowImages.size=${slideshowImages.size}, interval=${slideshowInterval}ms (${slideshowInterval/1000/60} min)")
             AppLogger.d("scheduleNextUpdate: images=${slideshowImages.size}, interval=${slideshowInterval/1000/60}min")
-            
+
             try {
                 if (slideshowImages.isNotEmpty()) {
                     WallpaperScheduler.start(applicationContext)
@@ -627,20 +694,26 @@ class MyWallpaperService : WallpaperService() {
                 AppLogger.e("scheduleNextUpdate ERROR: ${e.message}")
             }
         }
-        
+
+        /** Shows a newly chosen image on this engine and tells the same kind of screen about it. */
+        private fun showNewImage(uri: String, drawable: Drawable) {
+            sharedCurrentImageUri = uri
+            startTransition(drawable, uri)
+        }
+
         private fun startTransition(newDrawable: Drawable, imageUri: String) {
-            Log.d("WallE", "Starting transition to: $imageUri")
-            
-            // Set the new wallpaper
-            currentDrawable = newDrawable
-            
-            // Save current wallpaper URI to SharedPreferences
-            settingsPrefs.edit().putString("current_wallpaper_uri", imageUri).apply()
-            
-            // Clear cached blur when wallpaper changes
-            cachedBlurredBitmap?.recycle()
-            cachedBlurredBitmap = null
-            
+            Log.d("WallE", "Starting transition to: ${AppLogger.redact(imageUri)}")
+
+            installDrawable(imageUri, newDrawable)
+
+            // Save current wallpaper URI, and when this image went up: catchUpIfOverdue measures
+            // from last_switch_time, so leaving it stale skipped the new image the moment the
+            // wallpaper became visible.
+            settingsPrefs.edit()
+                .putString("current_wallpaper_uri", imageUri)
+                .putLong("last_switch_time", System.currentTimeMillis())
+                .apply()
+
             // Add a small delay before drawing to ensure surface is ready
             // This prevents black screens that occurred when animation was removed
             handler.postDelayed({
@@ -650,52 +723,209 @@ class MyWallpaperService : WallpaperService() {
                 Log.d("WallE", "Drawing new wallpaper (isVisible=$isVisible)")
                 AppLogger.i("Drawing transition - isVisible=$isVisible")
                 drawFrame()
-                
+
                 // Multiple additional draws to ensure the wallpaper renders
                 handler.postDelayed({ drawFrame() }, 100)
                 handler.postDelayed({ drawFrame() }, 300)
                 handler.postDelayed({ drawFrame() }, 600)
                 handler.postDelayed({ drawFrame() }, 1000)
-                
+
                 // Sync with all other engines (for multi-screen support)
                 syncTransitionToOtherEngines()
             }, 100) // Increased to 100ms for more stability
         }
-        
+
+        /**
+         * Makes [drawable] the image this engine draws. Main thread only.
+         *
+         * The previous drawable is left to the garbage collector rather than recycled: it may
+         * still be mid-draw in a posted frame, and recycling it there is a black screen.
+         */
+        private fun installDrawable(uri: String, drawable: Drawable) {
+            showToken++ // anything older that is still decoding must not overwrite this
+            showPending = false
+            currentDrawable = drawable
+            currentImageUri = uri
+            recoveryFailCount = 0
+            clearBlurCache()
+        }
+
         private fun syncTransitionToOtherEngines() {
-            // Only sync if there are multiple screens (foldable device)
-            if (engines.size <= 1) return
-            
-            synchronized(engines) {
+            // Copy under the lock, act outside it: syncing starts decodes, and nothing should
+            // wait on the engines lock while that happens.
+            val others = synchronized(engines) {
                 // Mirror onto other engines on the same kind of screen; a cover screen with its
                 // own albums keeps its own image.
-                engines.forEach { engine ->
-                    if (engine != this && engine.screenKind == screenKind) {
-                        engine.syncFromSharedState()
-                    }
-                }
+                engines.filter { it !== this && it.screenKind == screenKind }
             }
+            others.forEach { it.syncFromSharedState() }
         }
-        
+
+        /** Catches up with the image another engine on this kind of screen is showing. */
         private fun syncFromSharedState() {
-            if (sharedCurrentImageUri != null) {
-                val newDrawable = loadDrawableFromUri(sharedCurrentImageUri!!)
-                
-                if (newDrawable != null) {
-                    currentDrawable = newDrawable
-                    
+            val uri = sharedCurrentImageUri ?: return
+            if (uri == currentImageUri && !drawableNeedsRecovery()) {
+                if (isVisible) drawFrame()
+                return
+            }
+            showImageAsync(
+                uri,
+                onFailure = { Log.e("WallE", "Failed to sync drawable from shared state: ${AppLogger.redact(uri)}") },
+                onSuccess = { drawable ->
+                    installDrawable(uri, drawable)
                     // Also persist to preferences for recovery on service restart
-                    settingsPrefs.edit().putString("current_wallpaper_uri", sharedCurrentImageUri).apply()
-                    
-                    if (isVisible) {
-                        drawFrame()
+                    settingsPrefs.edit().putString("current_wallpaper_uri", uri).apply()
+                    if (isVisible) drawFrame()
+                }
+            )
+        }
+
+        /**
+         * Decodes the first of [candidates] that loads, on [decodeExecutor], and hands it to
+         * [onResult] on the main thread — or (null, null) if none did.
+         *
+         * If the engine has been destroyed by then, the bitmap is recycled and [onResult] is
+         * not called. Otherwise [onResult] owns the drawable and must recycle it if unused.
+         */
+        private fun decodeAsync(candidates: List<String>, onResult: (String?, Drawable?) -> Unit) {
+            val (targetWidth, targetHeight) = currentTargetSize()
+            decodeExecutor.execute {
+                var loadedUri: String? = null
+                var drawable: Drawable? = null
+                for (candidate in candidates) {
+                    drawable = loadDrawableFromUri(candidate, targetWidth, targetHeight)
+                    if (drawable != null) {
+                        loadedUri = candidate
+                        break
                     }
-                } else {
-                    Log.e("WallE", "Failed to sync drawable from shared state: $sharedCurrentImageUri")
+                }
+                resultHandler.post {
+                    if (engineDestroyed) {
+                        recycleDrawable(drawable)
+                        return@post
+                    }
+                    onResult(loadedUri, drawable)
                 }
             }
         }
-        
+
+        /**
+         * Decodes [uri] in the background to be shown. The current drawable stays on screen
+         * meanwhile (or the fallback background, if there is none yet). A newer request or an
+         * installed image supersedes this one, in which case the result is dropped.
+         *
+         * [onSuccess] must install the drawable (via [installDrawable] or [showNewImage]).
+         */
+        private fun showImageAsync(
+            uri: String,
+            onFailure: () -> Unit,
+            onSuccess: (Drawable) -> Unit
+        ) {
+            val token = ++showToken
+            showPending = true
+            decodeAsync(listOf(uri)) { _, drawable ->
+                if (token != showToken) {
+                    recycleDrawable(drawable)
+                    return@decodeAsync
+                }
+                showPending = false
+                if (drawable == null) {
+                    onFailure()
+                    // Nothing new to show; make sure the screen is not left blank.
+                    if (currentDrawable == null) drawFrame()
+                    return@decodeAsync
+                }
+                onSuccess(drawable)
+            }
+        }
+
+        private fun drawableNeedsRecovery(): Boolean {
+            val drawable = currentDrawable ?: return true
+            return drawable is BitmapDrawable && drawable.bitmap?.isRecycled == true
+        }
+
+        /**
+         * Reloads a lost or recycled current image in the background.
+         *
+         * Tries the saved image, then the one shared with other screens, then the first of the
+         * slideshow, in a single background task. Respects a cooldown after repeated failures,
+         * since this is reached from drawFrame and screen events, which come thick and fast.
+         */
+        private fun requestRecovery() {
+            if (recoveryInFlight || showPending || !::settingsPrefs.isInitialized) return
+            val now = System.currentTimeMillis()
+            if (recoveryFailCount >= maxRecoveryFailsBeforeCooldown &&
+                (now - lastRecoveryAttemptTime) < recoveryCooldownMs) return
+            lastRecoveryAttemptTime = now
+
+            val savedUri = settingsPrefs.getString("current_wallpaper_uri", null)
+            val sharedUri = sharedCurrentImageUri
+            val firstUri = slideshowImages.firstOrNull()
+            val candidates = listOfNotNull(savedUri, sharedUri, firstUri).distinct()
+            if (candidates.isEmpty()) {
+                recoveryFailCount++
+                return
+            }
+
+            Log.w("WallE", "Drawable missing or recycled, recovering in the background...")
+            AppLogger.w("Attempting drawable recovery")
+            recoveryInFlight = true
+            val token = showToken
+            decodeAsync(candidates) { uri, drawable ->
+                recoveryInFlight = false
+                if (token != showToken) {
+                    // A newer image was installed or requested meanwhile; it wins.
+                    recycleDrawable(drawable)
+                    return@decodeAsync
+                }
+                if (uri == null || drawable == null) {
+                    recoveryFailCount++
+                    Log.e("WallE", "Recovery failed (attempt $recoveryFailCount/$maxRecoveryFailsBeforeCooldown)")
+                    AppLogger.e("Drawable recovery attempt $recoveryFailCount failed")
+                    drawFrame() // fallback background, and another try unless cooling down
+                    return@decodeAsync
+                }
+                installDrawable(uri, drawable)
+                if (uri != savedUri && uri != sharedUri) {
+                    // Fell back to the first slideshow image: make it the current one.
+                    sharedCurrentImageUri = uri
+                    settingsPrefs.edit().putString("current_wallpaper_uri", uri).apply()
+                }
+                AppLogger.i("Recovered drawable successfully")
+                drawFrame()
+            }
+        }
+
+        private fun recycleDrawable(drawable: Drawable?) {
+            (drawable as? BitmapDrawable)?.bitmap?.recycle()
+        }
+
+        private fun clearBlurCache() {
+            cachedBlurredBitmap?.recycle()
+            cachedBlurredBitmap = null
+            cachedBlurDrawable = null
+            cachedBlurSource = null
+            cachedBlurStrength = -1f
+        }
+
+        /** The blurred version of [source] at the current strength, built only if not cached. */
+        private fun blurredDrawableFor(source: Bitmap): BitmapDrawable? {
+            val cached = cachedBlurredBitmap
+            if (cached != null && !cached.isRecycled &&
+                cachedBlurSource === source && cachedBlurStrength == blurStrength
+            ) {
+                return cachedBlurDrawable
+            }
+            clearBlurCache()
+            val blurred = applyBlur(source, blurStrength)
+            cachedBlurredBitmap = blurred
+            cachedBlurSource = source
+            cachedBlurStrength = blurStrength
+            // Smaller than the source: drawn scaled up into the same bounds.
+            cachedBlurDrawable = BitmapDrawable(resources, blurred)
+            return cachedBlurDrawable
+        }
+
         /**
          * Puts the queue back to the top of [slideshowImages].
          *
@@ -705,13 +935,13 @@ class MyWallpaperService : WallpaperService() {
         private fun resetQueue() {
             // Anything already decoded came from the queue we are about to throw away, and
             // anything still decoding must not install itself once it finishes.
-            discardPreload()
+            discardPreload(returnToQueue = false)
             queueGeneration++
             currentImageIndex = 0
             shuffledQueue.clear()
             if (randomOrder) {
-                shuffledQueue.addAll(slideshowImages)
-                shuffledQueue.shuffle()
+                // Don't open the new deck with the picture that is already up.
+                shuffledQueue.addAll(dealShuffledDeck(slideshowImages, avoidFirst = currentImageUri))
             }
         }
 
@@ -723,34 +953,54 @@ class MyWallpaperService : WallpaperService() {
          * which read as the previous image sitting on screen for a beat before it changed. So we
          * pay the cost while nobody is waiting, on a background thread, instead.
          *
-         * Note this consumes the next slot from the queue — [takePreloaded] hands it back.
+         * Note this consumes the next slot from the queue — [takePreloaded] hands it back, and
+         * [discardPreload] returns it to the queue.
          */
         private fun preloadNextImage() {
             // With a single image there is nothing to move on to, so a preload would just be a
             // second copy of what is already on screen.
             if (slideshowImages.size < 2) return
-            if (preloadInFlight || preloadedDrawable != null) return
+            if (preloadInFlightUri != null || preloadedDrawable != null) return
+            // An advance decoding its own pick may still retry with the next queue item, and a
+            // preload taking that item first would reorder the slideshow.
+            if (advanceInFlight) return
 
             val uri = getNextImage()
-            val (targetWidth, targetHeight) = currentTargetSize()
             val generation = queueGeneration
-            preloadInFlight = true
+            val token = ++preloadToken
+            preloadInFlightUri = uri
 
-            decodeExecutor.execute {
-                val drawable = loadDrawableFromUri(uri, targetWidth, targetHeight)
-                handler.post {
-                    preloadInFlight = false
-                    // If the queue was reset while we were decoding, this image is no longer the
-                    // one due next — keeping it could repeat a picture the shuffle deck has
-                    // already dealt, or show one from an album that is no longer active.
-                    if (drawable == null || generation != queueGeneration) {
-                        (drawable as? BitmapDrawable)?.bitmap?.recycle()
-                        return@post
-                    }
-                    preloadedUri = uri
-                    preloadedDrawable = drawable
-                    Log.d("WallE", "Preloaded next image: $uri")
+            decodeAsync(listOf(uri)) { _, drawable ->
+                // Discarded or reset while decoding: whoever did that already dealt with the
+                // queue slot, and this image is no longer the one due next — keeping it could
+                // repeat a picture the deck has already dealt, or show a stale album's.
+                if (token != preloadToken || generation != queueGeneration) {
+                    recycleDrawable(drawable)
+                    return@decodeAsync
                 }
+                preloadInFlightUri = null
+                val advanceWaiting = advanceWhenPreloadLands
+                advanceWhenPreloadLands = false
+
+                if (drawable == null) {
+                    // An unreadable image; its slot is spent. A waiting advance moves on to
+                    // the next one.
+                    if (advanceWaiting) {
+                        advanceInFlight = false
+                        tryAdvance(minOf(MAX_ADVANCE_ATTEMPTS, slideshowImages.size) - 1)
+                    }
+                    return@decodeAsync
+                }
+
+                if (advanceWaiting) {
+                    advanceInFlight = false
+                    onAdvanced(uri, drawable)
+                    return@decodeAsync
+                }
+
+                preloadedUri = uri
+                preloadedDrawable = drawable
+                Log.d("WallE", "Preloaded next image: ${AppLogger.redact(uri)}")
             }
         }
 
@@ -763,30 +1013,62 @@ class MyWallpaperService : WallpaperService() {
             return uri to drawable
         }
 
-        /** Drops an unused preload — on a queue reset, or when the system asks for memory back. */
-        fun discardPreload() {
-            (preloadedDrawable as? BitmapDrawable)?.bitmap?.recycle()
+        /**
+         * Drops the preload — on a queue reset, when the surface goes, or when the system asks
+         * for memory back.
+         *
+         * The preloaded image was already taken off the queue, so unless the queue itself is
+         * being reset ([returnToQueue] false) it goes back on the front; dropping it outright
+         * silently skipped that picture.
+         */
+        fun discardPreload(returnToQueue: Boolean = true) {
+            val takenUri = preloadedUri ?: preloadInFlightUri
+            recycleDrawable(preloadedDrawable)
             preloadedDrawable = null
             preloadedUri = null
+            if (preloadInFlightUri != null) {
+                preloadToken++ // the decode still running for it must not install itself
+                preloadInFlightUri = null
+            }
+            if (returnToQueue && takenUri != null) putBackOnQueue(takenUri)
+
+            if (advanceWhenPreloadLands) {
+                // An advance was waiting for that preload; let it start over on its own.
+                advanceWhenPreloadLands = false
+                advanceInFlight = false
+                if (isSurfaceValid && returnToQueue) advanceSlideshow() else startVisibleTicker()
+            }
+        }
+
+        /** Undoes one [getNextImage], so [uri] is dealt again next. */
+        private fun putBackOnQueue(uri: String) {
+            if (randomOrder) {
+                shuffledQueue.add(0, uri)
+            } else {
+                val index = slideshowImages.indexOf(uri)
+                if (index >= 0) currentImageIndex = index
+            }
         }
 
         private fun getNextImage(): String {
-            if (randomOrder) {
+            val uri = if (randomOrder) {
                 // Random order: use shuffled queue
                 if (shuffledQueue.isEmpty()) {
-                    // Reshuffle when we've shown all images
-                    shuffledQueue.addAll(slideshowImages)
-                    shuffledQueue.shuffle()
+                    // Reshuffle when we've shown all images, without opening the new deck with
+                    // the image that closed the last one.
+                    shuffledQueue.addAll(dealShuffledDeck(slideshowImages, avoidFirst = lastDealtUri))
                 }
-                return shuffledQueue.removeAt(0)
+                shuffledQueue.removeAt(0)
             } else {
                 // Sequential order: serve the current slot, then step on. Advancing first would
                 // skip index 0, so a reset queue would never show its own first image.
                 if (currentImageIndex !in slideshowImages.indices) currentImageIndex = 0
-                val uri = slideshowImages[currentImageIndex]
+                val next = slideshowImages[currentImageIndex]
                 currentImageIndex = (currentImageIndex + 1) % slideshowImages.size
-                return uri
+                next
             }
+            lastDealtUri = uri
+            return uri
         }
 
         override fun onSurfaceChanged(
@@ -797,9 +1079,8 @@ class MyWallpaperService : WallpaperService() {
         ) {
             super.onSurfaceChanged(holder, format, width, height)
             Log.d("WallE", "onSurfaceChanged: ${width}x${height}")
-            // Clear cached blur since dimensions changed (e.g. rotation)
-            cachedBlurredBitmap?.recycle()
-            cachedBlurredBitmap = null
+            // The blur cache is keyed on the image, not the surface, and is drawn into whatever
+            // bounds the new size gives, so it survives a rotation.
             // Folding or unfolding can move this engine between the cover and main screens.
             refreshScreenKind()
             drawFrame()
@@ -830,18 +1111,17 @@ class MyWallpaperService : WallpaperService() {
                             when (intent?.action) {
                                 ACTION_UPDATE_WALLPAPER -> {
                                     Log.d("WallE", "Global receiver: timer triggered wallpaper update")
-                                    // One engine advances the queue; syncTransitionToOtherEngines
-                                    // mirrors the result onto any other screen. With nothing on
-                                    // screen we skip the decode entirely — catchUpIfOverdue picks
-                                    // it up when the wallpaper reappears.
-                                    synchronized(engines) {
-                                        val target = primaryEngine()
-                                        if (target != null && target.isOnScreen()) {
-                                            target.executeScheduledUpdate()
-                                        } else {
-                                            Log.d("WallE", "Nothing on screen, deferring to catch-up")
-                                        }
+                                    // One engine per kind of screen advances its queue;
+                                    // syncTransitionToOtherEngines mirrors the result onto other
+                                    // screens of that kind. With nothing on screen we skip the
+                                    // decode entirely — catchUpIfOverdue picks it up when the
+                                    // wallpaper reappears. Engines are copied out of the lock
+                                    // first, so nothing runs while holding it.
+                                    val targets = tickOwners()
+                                    if (targets.isEmpty()) {
+                                        Log.d("WallE", "Nothing on screen, deferring to catch-up")
                                     }
+                                    targets.forEach { it.executeScheduledUpdate() }
                                 }
                                 ACTION_ALBUMS_CHANGED -> {
                                     Log.d("WallE", "Global receiver: Albums changed (rule triggered)")
@@ -849,8 +1129,7 @@ class MyWallpaperService : WallpaperService() {
                                     // a no-op when the set is unchanged, so tell them all.
                                     synchronized(engines) {
                                         engines.filter { it.hasLiveSurface() }
-                                            .forEach { it.reloadAlbums() }
-                                    }
+                                    }.forEach { it.reloadAlbums() }
                                 }
                             }
                         }
@@ -898,48 +1177,60 @@ class MyWallpaperService : WallpaperService() {
             screenKind = detectScreenKind()
             loadSlideshowImages()
             
-            // Check if there's already a shared state (another screen is active)
-            if (sharedCurrentImageUri != null && slideshowImages.isNotEmpty()) {
-                // Sync with existing wallpaper on other screen
-                val newDrawable = loadDrawableFromUri(sharedCurrentImageUri!!)
-                if (newDrawable != null) {
-                    currentDrawable = newDrawable
-                    drawFrame()
+            // Images are decoded in the background below. Until one lands, drawFrame keeps
+            // showing what this engine already had (a recreated surface) or the fallback
+            // background (a brand new engine).
+            val sharedUri = sharedCurrentImageUri
+            if (sharedUri != null && slideshowImages.isNotEmpty()) {
+                // Sync with the wallpaper already up on this kind of screen
+                if (sharedUri == currentImageUri && !drawableNeedsRecovery()) {
+                    drawFrame() // a recreated surface for the image we already hold
                 } else {
-                    Log.e("WallE", "Failed to load shared wallpaper on surface created, using first image")
-                    val firstImageUri = getNextImage()
-                    val firstDrawable = loadDrawableFromUri(firstImageUri)
-                    if (firstDrawable != null) {
-                        currentDrawable = firstDrawable
-                        sharedCurrentImageUri = firstImageUri
-                        drawFrame()
-                    }
+                    showImageAsync(
+                        sharedUri,
+                        onFailure = {
+                            Log.e("WallE", "Failed to load shared wallpaper on surface created, using next image")
+                            showFirstImage()
+                        },
+                        onSuccess = { drawable ->
+                            installDrawable(sharedUri, drawable)
+                            drawFrame()
+                        }
+                    )
                 }
-                // Start timer if this is the first engine OR if no timer is currently running
+                // Resumes the running countdown; a no-op if it is already armed.
                 scheduleNextUpdate()
             } else if (slideshowImages.isNotEmpty()) {
                 // First screen initialization
                 resetQueue()
-                val nextImageUri = getNextImage()
-                sharedCurrentImageUri = nextImageUri
-                val newDrawable = loadDrawableFromUri(nextImageUri)
-                
-                if (newDrawable != null) {
-                    currentDrawable = newDrawable
-                    
-                    // Save initial wallpaper URI
-                    settingsPrefs.edit().putString("current_wallpaper_uri", nextImageUri).apply()
-                    
-                    drawFrame()
-                } else {
-                    Log.e("WallE", "Failed to load first image: $nextImageUri")
-                }
-                
-                // Start the slideshow (only first engine)
+                showFirstImage()
                 scheduleNextUpdate()
             }
 
             preloadNextImage()
+            drawFrame()
+        }
+
+        /**
+         * Shows the next image off the queue as a fresh start, once it is decoded.
+         *
+         * It is a newly shown image, so it gets a full interval: showNewImage stamps
+         * last_switch_time (otherwise catchUpIfOverdue skipped it as soon as the wallpaper became
+         * visible) and the countdown restarts (otherwise an old, overdue deadline did the same).
+         */
+        private fun showFirstImage() {
+            val firstImageUri = getNextImage()
+            sharedCurrentImageUri = firstImageUri
+            showImageAsync(
+                firstImageUri,
+                onFailure = { Log.e("WallE", "Failed to load first image: ${AppLogger.redact(firstImageUri)}") },
+                onSuccess = { drawable ->
+                    showNewImage(firstImageUri, drawable)
+                    WallpaperScheduler.restart(applicationContext)
+                    startVisibleTicker()
+                    preloadNextImage()
+                }
+            )
         }
 
         private fun loadSettings() {
@@ -1005,12 +1296,10 @@ class MyWallpaperService : WallpaperService() {
             return targetWidth to targetHeight
         }
 
-        private fun loadDrawableFromUri(uriString: String): Drawable? {
-            val (targetWidth, targetHeight) = currentTargetSize()
-            return loadDrawableFromUri(uriString, targetWidth, targetHeight)
-        }
-
-        /** Safe to call off the main thread, given dimensions already read from it. */
+        /**
+         * Reads and decodes an image. Runs on [decodeExecutor] (see [decodeAsync]), never on
+         * the main thread, given dimensions already read from it.
+         */
         private fun loadDrawableFromUri(
             uriString: String,
             targetWidth: Int,
@@ -1023,31 +1312,28 @@ class MyWallpaperService : WallpaperService() {
                 val imageBytes = contentResolver.openInputStream(uri)?.use { stream ->
                     stream.readBytes()
                 } ?: run {
-                    Log.e("WallE", "Failed to open input stream for: $uriString")
+                    Log.e("WallE", "Failed to open input stream for: ${AppLogger.redact(uriString)}")
                     return null
                 }
 
                 val bitmap = decodeScaled(imageBytes, targetWidth, targetHeight)
                 if (bitmap == null) {
-                    Log.e("WallE", "Failed to decode bitmap from: $uriString")
+                    Log.e("WallE", "Failed to decode bitmap from: ${AppLogger.redact(uriString)}")
                     return null
                 }
 
                 BitmapDrawable(resources, bitmap)
             } catch (e: IOException) {
-                Log.e("WallE", "IOException loading image: $uriString", e)
+                Log.e("WallE", "IOException loading image: ${AppLogger.redact(uriString)}", e)
                 null
             } catch (e: OutOfMemoryError) {
-                Log.e("WallE", "OutOfMemoryError loading image: $uriString", e)
+                Log.e("WallE", "OutOfMemoryError loading image: ${AppLogger.redact(uriString)}", e)
                 // Free the blur cache, but only on the main thread: drawFrame may be drawing
                 // it right now, and this can run on the decode thread.
-                handler.post {
-                    cachedBlurredBitmap?.recycle()
-                    cachedBlurredBitmap = null
-                }
+                resultHandler.post { clearBlurCache() }
                 null
             } catch (e: Exception) {
-                Log.e("WallE", "Unexpected error loading image: $uriString", e)
+                Log.e("WallE", "Unexpected error loading image: ${AppLogger.redact(uriString)}", e)
                 null
             }
         }
@@ -1090,10 +1376,49 @@ class MyWallpaperService : WallpaperService() {
             val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
 
             // ...then scale the rest of the way, so memory use doesn't depend on power-of-two luck.
-            if (decoded.width <= w && decoded.height <= h) return decoded
-            val scaled = Bitmap.createScaledBitmap(decoded, w, h, true)
-            if (scaled !== decoded) decoded.recycle()
-            return scaled
+            val scaled = if (decoded.width <= w && decoded.height <= h) {
+                decoded
+            } else {
+                Bitmap.createScaledBitmap(decoded, w, h, true).also {
+                    if (it !== decoded) decoded.recycle()
+                }
+            }
+
+            // BitmapFactory ignores EXIF, so a portrait phone photo would come out sideways.
+            // Rotating after scaling is cheaper, and the cover size is the same either way.
+            return applyExifOrientation(scaled, readExifOrientation(bytes))
+        }
+
+        private fun readExifOrientation(bytes: ByteArray): Int = try {
+            ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL
+            )
+        } catch (e: Exception) {
+            ExifInterface.ORIENTATION_NORMAL
+        }
+
+        /** Rotates/flips [bitmap] upright per an EXIF orientation, recycling the original. */
+        private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+            val matrix = Matrix()
+            when (orientation) {
+                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.setScale(-1f, 1f)
+                ExifInterface.ORIENTATION_ROTATE_180 -> matrix.setRotate(180f)
+                ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.setScale(1f, -1f)
+                ExifInterface.ORIENTATION_TRANSPOSE -> {
+                    matrix.setRotate(90f)
+                    matrix.postScale(-1f, 1f)
+                }
+                ExifInterface.ORIENTATION_ROTATE_90 -> matrix.setRotate(90f)
+                ExifInterface.ORIENTATION_TRANSVERSE -> {
+                    matrix.setRotate(-90f)
+                    matrix.postScale(-1f, 1f)
+                }
+                ExifInterface.ORIENTATION_ROTATE_270 -> matrix.setRotate(-90f)
+                else -> return bitmap
+            }
+            val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+            if (rotated !== bitmap) bitmap.recycle()
+            return rotated
         }
 
         /** Size whose short side equals [longestScreenSide], keeping aspect; never upscales. */
@@ -1166,76 +1491,15 @@ class MyWallpaperService : WallpaperService() {
                 return
             }
             
-            // Recovery check - if drawable is null or recycled, try to reload it
-            val needsRecovery = currentDrawable == null || 
-                (currentDrawable is BitmapDrawable && 
-                 (currentDrawable as BitmapDrawable).bitmap?.isRecycled == true)
-            
-            if (needsRecovery) {
-                // Backoff: if we've already failed several times recently, skip recovery
-                val now = System.currentTimeMillis()
-                if (recoveryFailCount >= maxRecoveryFailsBeforeCooldown &&
-                    (now - lastRecoveryAttemptTime) < recoveryCooldownMs) {
-                    // Still in cooldown — draw a solid fallback instead of spamming recovery
-                    drawFallbackBackground()
-                    return
-                }
-                lastRecoveryAttemptTime = now
-                
-                Log.w("WallE", "drawFrame: drawable is null or recycled, attempting recovery...")
-                AppLogger.w("drawFrame: attempting drawable recovery")
-                
-                // Try to reload from saved URI first
-                val savedUri = settingsPrefs.getString("current_wallpaper_uri", null)
-                if (savedUri != null) {
-                    val reloadedDrawable = loadDrawableFromUri(savedUri)
-                    if (reloadedDrawable != null) {
-                        currentDrawable = reloadedDrawable
-                        recoveryFailCount = 0
-                        Log.d("WallE", "drawFrame: recovered drawable from saved URI: $savedUri")
-                        AppLogger.i("drawFrame: recovered drawable successfully")
-                    }
-                }
-                
-                // If still null, try shared state
-                if (currentDrawable == null && sharedCurrentImageUri != null) {
-                    val reloadedDrawable = loadDrawableFromUri(sharedCurrentImageUri!!)
-                    if (reloadedDrawable != null) {
-                        currentDrawable = reloadedDrawable
-                        recoveryFailCount = 0
-                        Log.d("WallE", "drawFrame: recovered drawable from shared state")
-                    }
-                }
-                
-                // If still null after recovery attempts, try first slideshow image
-                if (currentDrawable == null && slideshowImages.isNotEmpty()) {
-                    val firstImage = slideshowImages.firstOrNull()
-                    if (firstImage != null) {
-                        val reloadedDrawable = loadDrawableFromUri(firstImage)
-                        if (reloadedDrawable != null) {
-                            currentDrawable = reloadedDrawable
-                            sharedCurrentImageUri = firstImage
-                            settingsPrefs.edit().putString("current_wallpaper_uri", firstImage).apply()
-                            recoveryFailCount = 0
-                            Log.d("WallE", "drawFrame: recovered using first slideshow image")
-                            AppLogger.i("drawFrame: recovered using first slideshow image")
-                        }
-                    }
-                }
-                
-                // If still null after all lightweight recovery attempts, draw fallback
-                // Don't loop through all images here — drawFrame is called very frequently
-                // and loading images from disk is expensive. The next executeScheduledUpdate
-                // or visibility change will retry naturally.
-                if (currentDrawable == null) {
-                    recoveryFailCount++
-                    Log.e("WallE", "drawFrame: recovery failed (attempt $recoveryFailCount/$maxRecoveryFailsBeforeCooldown)")
-                    AppLogger.e("drawFrame: recovery attempt $recoveryFailCount failed")
-                    drawFallbackBackground()
-                    return
-                }
+            // Nothing drawable: show the fallback background, and have the image reloaded in
+            // the background (unless one is already on its way, or recovery is cooling down).
+            // This used to decode right here, on the main thread, from every frame.
+            if (drawableNeedsRecovery()) {
+                requestRecovery()
+                drawFallbackBackground()
+                return
             }
-            
+
             val holder = surfaceHolder
             var canvas: Canvas? = null
             try {
@@ -1283,13 +1547,11 @@ class MyWallpaperService : WallpaperService() {
                                 currentDrawable?.draw(canvas)
                                 lastFrameBlurred = false
                             } else {
-                                // Also check if cached blur is still valid
-                                if (cachedBlurredBitmap == null || cachedBlurredBitmap?.isRecycled == true) {
-                                    cachedBlurredBitmap = applyBlur(sourceBitmap, blurStrength)
-                                }
+                                // Built once per image and strength, then reused. It is smaller
+                                // than the source and is scaled up into the same bounds.
+                                val blurredDrawable = blurredDrawableFor(sourceBitmap)
                                 
-                                if (cachedBlurredBitmap != null && cachedBlurredBitmap?.isRecycled == false) {
-                                    val blurredDrawable = BitmapDrawable(resources, cachedBlurredBitmap)
+                                if (blurredDrawable != null && !blurredDrawable.bitmap.isRecycled) {
                                     blurredDrawable.bounds = bounds
                                     blurredDrawable.draw(canvas)
                                     lastFrameBlurred = true
@@ -1300,11 +1562,7 @@ class MyWallpaperService : WallpaperService() {
                                 }
                             }
                         } else {
-                            // Clear cached blur when not needed (unlocked state)
-                            if (cachedBlurredBitmap != null) {
-                                cachedBlurredBitmap?.recycle()
-                                cachedBlurredBitmap = null
-                            }
+                            // The blur cache is kept: the next lock reuses it.
                             currentDrawable?.draw(canvas)
                             lastFrameBlurred = false
                         }
@@ -1381,29 +1639,14 @@ class MyWallpaperService : WallpaperService() {
             lastAdvanceAtMs = System.currentTimeMillis()
             Log.d("WallE", "skipToNextWallpaper: Restarted timer service")
 
-            // Load and transition to next wallpaper, preferring the image already decoded — a
-            // double-tap should land immediately.
-            val preloaded = takePreloaded()
-            val nextImageUri = preloaded?.first ?: getNextImage()
-            Log.d("WallE", "skipToNextWallpaper: Next image = $nextImageUri")
+            // Same path as a scheduled advance: the preloaded image if it is ready (a double-tap
+            // should land immediately), the in-flight preload if it is still decoding, and a
+            // background decode otherwise. An advance already under way is the skip.
+            advanceSlideshow()
 
-            sharedCurrentImageUri = nextImageUri // Update shared state
-            val newDrawable = preloaded?.second ?: loadDrawableFromUri(nextImageUri)
-            if (newDrawable != null) {
-                startTransition(newDrawable, nextImageUri)
-
-                // Save the last switch timestamp for double-tap skip
-                settingsPrefs.edit()
-                    .putLong("last_switch_time", System.currentTimeMillis())
-                    .apply()
-                Log.d("WallE", "skipToNextWallpaper: Transitioned successfully")
-                preloadNextImage()
-            } else {
-                Log.e("WallE", "skipToNextWallpaper: Failed to load drawable")
-            }
-            
-            // Re-post the on-screen tick against the countdown restart() just set
-            startVisibleTicker()
+            // Re-post the on-screen tick against the countdown restart() just set; an advance
+            // still decoding re-posts it itself when it lands.
+            if (!advanceInFlight) startVisibleTicker()
             Log.d("WallE", "skipToNextWallpaper: Schedule complete")
         }
 
@@ -1413,10 +1656,8 @@ class MyWallpaperService : WallpaperService() {
             // Detect when keyguard is going away (unlocking)
             if (action == "android.wallpaper.keyguardgoingaway") {
                 isKeyguardGoingAway = true
-                // Clear blur cache immediately
-                cachedBlurredBitmap?.recycle()
-                cachedBlurredBitmap = null
-                Log.d("WallE", "Keyguard going away - clearing blur")
+                // drawFrame below now draws sharp; the blur stays cached for the next lock.
+                Log.d("WallE", "Keyguard going away - dropping blur")
             }
             
             // Redraw when we get a command (might happen during AOD transitions)
@@ -1432,41 +1673,16 @@ class MyWallpaperService : WallpaperService() {
             
             // Redraw immediately when visibility changes to apply blur if needed
             if (visible) {
-                // If drawable is null, try to reload it from shared state or current URI
+                // If the drawable is missing, reload it in the background (respects cooldown).
                 if (currentDrawable == null) {
-                    // Only attempt recovery if we're not in cooldown
-                    val now = System.currentTimeMillis()
-                    if (recoveryFailCount < maxRecoveryFailsBeforeCooldown ||
-                        (now - lastRecoveryAttemptTime) >= recoveryCooldownMs) {
-                        Log.w("WallE", "Drawable is null on visibility change, attempting to reload...")
-                        AppLogger.w("Visibility changed but drawable is null - attempting recovery")
-                        val currentUri = settingsPrefs.getString("current_wallpaper_uri", null)
-                        if (currentUri != null) {
-                            val reloadedDrawable = loadDrawableFromUri(currentUri)
-                            if (reloadedDrawable != null) {
-                                currentDrawable = reloadedDrawable
-                                recoveryFailCount = 0
-                                Log.d("WallE", "Successfully reloaded drawable from: $currentUri")
-                                AppLogger.i("Successfully recovered drawable on visibility change")
-                            } else {
-                                Log.e("WallE", "Failed to reload drawable, trying to sync from shared state")
-                                AppLogger.e("Failed to recover drawable - attempting sync")
-                                syncFromSharedState()
-                            }
-                        } else if (sharedCurrentImageUri != null) {
-                            Log.d("WallE", "No saved URI, syncing from shared state")
-                            syncFromSharedState()
-                        }
-                    }
+                    AppLogger.w("Visibility changed but drawable is null - attempting recovery")
+                    requestRecovery()
                 }
-                
+
                 // Nothing was scheduled while the screen was off, so settle up before drawing —
                 // otherwise the first thing the user sees is the image they went to sleep on.
                 catchUpIfOverdue()
 
-                // Clear cached blur when becoming visible to ensure fresh state check
-                cachedBlurredBitmap?.recycle()
-                cachedBlurredBitmap = null
                 drawFrame()
                 // Multiple delayed redraws to catch keyguard state changes and surface readiness
                 handler.postDelayed({ drawFrame() }, 100)
@@ -1502,8 +1718,8 @@ class MyWallpaperService : WallpaperService() {
             // Cancel all pending handler callbacks to prevent drawing on destroyed surface
             handler.removeCallbacksAndMessages(null)
 
-            // An in-flight decode posts its result to a handler we have just drained, so the
-            // bitmap would otherwise be stranded until this engine is collected.
+            // A whole screen-sized bitmap held for a surface that is gone. Its queue slot goes
+            // back, and a decode still running for it recycles its result when it lands.
             discardPreload()
             
             // Unregister screen state receiver (per-engine)
@@ -1541,5 +1757,38 @@ class MyWallpaperService : WallpaperService() {
             settingsPrefs.unregisterOnSharedPreferenceChangeListener(settingsPrefsListener)
             albumPrefs.unregisterOnSharedPreferenceChangeListener(albumPrefsListener)
         }
+
+        override fun onDestroy() {
+            // From here on, a decode that finishes recycles its bitmap rather than parking it
+            // in an engine nobody will draw again.
+            engineDestroyed = true
+            handler.removeCallbacksAndMessages(null)
+            discardPreload(returnToQueue = false)
+            clearBlurCache()
+            synchronized(engines) { engines.removeAll { it === this } }
+            super.onDestroy()
+        }
     }
+}
+
+/**
+ * A freshly shuffled copy of [images] that does not start with [avoidFirst] (when there is
+ * anything else to start with), so a new deck never repeats the picture that is already up.
+ */
+internal fun dealShuffledDeck(
+    images: List<String>,
+    avoidFirst: String?,
+    random: Random = Random.Default
+): MutableList<String> {
+    val deck = images.shuffled(random).toMutableList()
+    if (avoidFirst != null && deck.size > 1 && deck[0] == avoidFirst) {
+        // Any other picture would do; picking one at random keeps the deck uniform-ish.
+        val candidates = deck.indices.filter { deck[it] != avoidFirst }
+        if (candidates.isNotEmpty()) {
+            val target = candidates[random.nextInt(candidates.size)]
+            deck[0] = deck[target]
+            deck[target] = avoidFirst
+        }
+    }
+    return deck
 }

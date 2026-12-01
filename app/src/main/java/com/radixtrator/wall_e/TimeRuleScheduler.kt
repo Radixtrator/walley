@@ -3,6 +3,7 @@ package com.radixtrator.wall_e
 import android.content.Context
 import android.util.Log
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import java.util.concurrent.TimeUnit
@@ -13,6 +14,7 @@ import java.util.concurrent.TimeUnit
 object TimeRuleScheduler {
     
     private const val TAG = "TimeRuleScheduler"
+    private const val IMMEDIATE_WORK_NAME = "time_rule_immediate_check"
     
     /**
      * Schedules the time rule check to run every 15 minutes.
@@ -46,7 +48,14 @@ object TimeRuleScheduler {
      */
     fun triggerImmediateCheck(context: Context) {
         val workRequest = androidx.work.OneTimeWorkRequestBuilder<TimeRuleWorker>().build()
-        WorkManager.getInstance(context).enqueue(workRequest)
+        // Unique, so a burst of rule edits runs one check rather than one per edit. REPLACE
+        // rather than KEEP: a check that was already queued may have been asked for before the
+        // latest edit, and the worker decides on current state anyway.
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            IMMEDIATE_WORK_NAME,
+            ExistingWorkPolicy.REPLACE,
+            workRequest
+        )
         Log.d(TAG, "Immediate time rule check triggered")
     }
 }

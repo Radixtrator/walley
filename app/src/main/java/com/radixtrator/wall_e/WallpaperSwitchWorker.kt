@@ -36,9 +36,10 @@ class WallpaperSwitchWorker(
             }
             applicationContext.sendBroadcast(intent)
 
-            // Chain the next backstop tick. The engine's duplicate-tick guard means this being
-            // slightly out of phase with the alarm costs nothing.
-            scheduleNext(applicationContext)
+            // Chain the next backstop tick, if a wakeup can still accomplish anything. The
+            // engine's duplicate-tick guard means this being slightly out of phase with the
+            // alarm costs nothing.
+            WallpaperScheduler.onBackstopFired(applicationContext)
 
             Result.success()
         } catch (e: Exception) {
@@ -52,37 +53,36 @@ class WallpaperSwitchWorker(
         private const val TAG = "WallpaperSwitchWorker"
         const val WORK_NAME = "wallpaper_switch_work"
         
-        /**
-         * Schedules the next backstop tick, timed off the shared switch deadline.
-         *
-         * [replaceExisting] must be false for merely re-arming an existing countdown. Replacing
-         * unconditionally meant every surface recreation pushed the backstop another 15 minutes
-         * out, so on a busy device it never ran.
-         */
-        fun scheduleNext(context: Context, replaceExisting: Boolean = true) {
-            // WorkManager will not honour a delay below about 15 minutes anyway, so asking for
-            // less just burns wakeups. Short intervals are the engine ticker's job.
-            val delayMs = WallpaperScheduler.remainingMs(context)
-                .coerceAtLeast(TimeUnit.MINUTES.toMillis(15))
+        /** WorkManager will not honour a shorter one-off delay in any useful way. */
+        val MIN_DELAY_MS = TimeUnit.MINUTES.toMillis(15)
 
-            // WorkManager has a minimum interval of 15 minutes for PeriodicWork,
-            // so we use OneTimeWorkRequest with chained scheduling for shorter intervals
+        /**
+         * Enqueues the backstop tick, timed off the shared switch deadline, and returns the
+         * wall-clock time it is due. Only [WallpaperScheduler] should call this: it decides
+         * whether a wakeup is worth having at all, and which [policy] fits.
+         *
+         * KEEP is for merely re-arming an existing countdown. Replacing unconditionally meant
+         * every surface recreation pushed the backstop another 15 minutes out, so on a busy
+         * device it never ran.
+         */
+        fun scheduleNext(context: Context, policy: ExistingWorkPolicy): Long {
+            // Asking for less than the floor just burns wakeups. Short intervals are the
+            // engine ticker's job.
+            val delayMs = WallpaperScheduler.remainingMs(context).coerceAtLeast(MIN_DELAY_MS)
+
             val workRequest = OneTimeWorkRequestBuilder<WallpaperSwitchWorker>()
                 .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
                 .addTag(WORK_NAME)
                 .build()
 
-            WorkManager.getInstance(context).enqueueUniqueWork(
-                WORK_NAME,
-                if (replaceExisting) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
-                workRequest
-            )
+            WorkManager.getInstance(context).enqueueUniqueWork(WORK_NAME, policy, workRequest)
 
             val delayMinutes = delayMs / 1000 / 60
-            Log.d(TAG, "Scheduled next wallpaper switch in ${delayMs}ms (${delayMinutes} min)")
-            AppLogger.i("Scheduled next switch in $delayMinutes min via WorkManager")
+            Log.d(TAG, "Backstop ($policy) in ${delayMs}ms (${delayMinutes} min)")
+            AppLogger.d("Backstop ($policy) in $delayMinutes min via WorkManager")
+            return System.currentTimeMillis() + delayMs
         }
-        
+
         /**
          * Cancels any scheduled wallpaper switch.
          */

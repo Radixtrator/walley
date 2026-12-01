@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
+import androidx.work.ExistingWorkPolicy
 
 /**
  * Drives the slideshow clock.
@@ -48,6 +49,9 @@ object WallpaperScheduler {
     /** Below this, Doze coalescing makes alarms useless, so only the visible engine ticks. */
     private const val MIN_ALARM_INTERVAL_MS = 60_000L
 
+    /** Shortest [postpone]; keeps a failing slideshow from spinning. */
+    private const val MIN_RETRY_MS = 5_000L
+
     /**
      * Arms the schedule for whatever is left of the current countdown.
      *
@@ -61,8 +65,8 @@ object WallpaperScheduler {
         }
         armAlarm(context, remainingMs)
         // WorkManager is the belt-and-braces path: it survives process death and reboots in a
-        // way alarms alone do not. KEEP, so re-arming does not push the backstop out either.
-        WallpaperSwitchWorker.scheduleNext(context, replaceExisting = false)
+        // way alarms alone do not. Never replaced here, so re-arming does not push it out.
+        armBackstop(context, replace = false)
         AppLogger.d("WallpaperScheduler: armed, next switch in ${remainingMs}ms")
     }
 
@@ -73,15 +77,30 @@ object WallpaperScheduler {
      * skipped by hand, or a rule swapped the album set out from under the slideshow.
      */
     fun restart(context: Context) {
-        val intervalMs = readIntervalMs(context)
-        setDeadline(context, System.currentTimeMillis() + intervalMs)
+        rearmIn(context, readIntervalMs(context))
+        AppLogger.d("WallpaperScheduler: restarted")
+    }
+
+    /**
+     * Moves the deadline [delayMs] from now, for an attempt that failed and should not be
+     * retried immediately. Like [restart], but with a caller-chosen delay.
+     */
+    fun postpone(context: Context, delayMs: Long) {
+        rearmIn(context, delayMs.coerceAtLeast(MIN_RETRY_MS))
+        AppLogger.d("WallpaperScheduler: postponed by ${delayMs}ms")
+    }
+
+    private fun rearmIn(context: Context, delayMs: Long) {
+        setDeadline(context, System.currentTimeMillis() + delayMs)
         if (!isWorthScheduling(context)) {
             standDown(context)
             return
         }
-        armAlarm(context, intervalMs)
-        WallpaperSwitchWorker.scheduleNext(context, replaceExisting = true)
-        AppLogger.d("WallpaperScheduler: restarted, interval=${intervalMs}ms")
+        armAlarm(context, delayMs)
+        // Only worth pushing the backstop out when it would otherwise fire early. Below the
+        // WorkManager floor it fires at 15 minutes regardless, so a pending one is left alone
+        // rather than rewritten into WorkManager's database on every short-interval tick.
+        armBackstop(context, replace = delayMs >= WallpaperSwitchWorker.MIN_DELAY_MS)
     }
 
     fun stop(context: Context) {
@@ -106,7 +125,54 @@ object WallpaperScheduler {
     /** Releases both background timers without forgetting where the countdown had got to. */
     private fun standDown(context: Context) {
         cancelAlarm(context)
-        WallpaperSwitchWorker.cancel(context)
+        // Skip the WorkManager round trip when we know nothing is pending — standDown runs on
+        // every visibility change. Unknown (fresh process) still cancels.
+        if (backstopDueAt != 0L) {
+            WallpaperSwitchWorker.cancel(context)
+            backstopDueAt = 0L
+            backstopForDeadline = 0L
+        }
+    }
+
+    /**
+     * Wall-clock time the backstop worker this process enqueued is due: -1 when unknown (a fresh
+     * process may have inherited one from WorkManager), 0 when we know there is none.
+     */
+    @Volatile private var backstopDueAt = -1L
+
+    /** The deadline the backstop was last replaced for, so the same deadline is not re-sent. */
+    @Volatile private var backstopForDeadline = 0L
+
+    /**
+     * Makes sure a backstop worker is pending, touching WorkManager only when something changed.
+     *
+     * [replace] pushes an existing worker out to the current deadline; otherwise a worker that
+     * is still pending is kept as it is.
+     */
+    private fun armBackstop(context: Context, replace: Boolean) {
+        val now = System.currentTimeMillis()
+        val deadline = prefs(context).getLong(KEY_NEXT_SWITCH_AT, 0L)
+        if (replace) {
+            if (deadline == backstopForDeadline && backstopDueAt > now) return
+            backstopDueAt = WallpaperSwitchWorker.scheduleNext(context, ExistingWorkPolicy.REPLACE)
+            backstopForDeadline = deadline
+        } else {
+            if (backstopDueAt > now) return
+            backstopDueAt = WallpaperSwitchWorker.scheduleNext(context, ExistingWorkPolicy.KEEP)
+        }
+    }
+
+    /**
+     * Called by [WallpaperSwitchWorker] once it has fired, to chain the next backstop — but only
+     * if a wakeup could still accomplish anything, exactly as for every other timing source.
+     */
+    fun onBackstopFired(context: Context) {
+        backstopDueAt = 0L
+        backstopForDeadline = 0L
+        if (!isWorthScheduling(context)) return
+        // The firing worker is still RUNNING, which KEEP would treat as pending and drop the
+        // new request; appending queues the next one behind it instead.
+        backstopDueAt = WallpaperSwitchWorker.scheduleNext(context, ExistingWorkPolicy.APPEND_OR_REPLACE)
     }
 
     /** Called after each tick to queue the following one. */

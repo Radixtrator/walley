@@ -4,284 +4,200 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.HardwareRenderer
 import android.graphics.Paint
+import android.graphics.PixelFormat
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.Shader
 import android.hardware.HardwareBuffer
+import android.media.Image
 import android.media.ImageReader
 import android.os.Build
 import android.util.Log
 import androidx.annotation.RequiresApi
+import kotlin.math.roundToInt
 
 /**
- * Modern blur utility that replaces deprecated RenderScript.
- * Uses RenderEffect on API 31+ and StackBlur algorithm for older devices.
+ * Lock-screen blur. Uses RenderEffect on API 31+ and a software box blur below that.
+ *
+ * The result is deliberately **smaller than the source**: a blurred image has no detail worth
+ * storing at full size, so callers draw it scaled up into the same bounds as the original
+ * (a `BitmapDrawable` filters when it scales). That keeps both the work and the cached bitmap
+ * to a fraction of a full-screen image.
  */
 object BlurUtils {
-    
+
     private const val TAG = "BlurUtils"
-    
+
+    /** The blur is computed at this fraction of the source's size. */
+    private const val WORK_SCALE = 0.25f
+
+    /** Box passes for the software blur; three is a close approximation of a Gaussian. */
+    private const val BOX_PASSES = 3
+
     /**
-     * Apply blur to a bitmap with the given radius (0-100).
-     * The radius is normalized to work with both implementations.
+     * Blurs [bitmap] with strength [radius] (0-100) and darkens it slightly.
+     *
+     * Returns a new, usually smaller, bitmap the caller owns; [bitmap] is never modified.
      */
     fun applyBlur(context: Context, bitmap: Bitmap, radius: Float): Bitmap {
         if (radius <= 0f) {
             return applyDarkening(bitmap.copy(Bitmap.Config.ARGB_8888, true))
         }
-        
-        return try {
+
+        // Strength is in source pixels; the work happens at WORK_SCALE.
+        val workRadius = (radius.coerceIn(1f, 100f) * WORK_SCALE).coerceAtLeast(1f)
+
+        val small = downscale(bitmap)
+        try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                applyBlurWithRenderEffect(bitmap, radius)
-            } else {
-                applyBlurWithStackBlur(bitmap, radius)
+                try {
+                    blurWithRenderEffect(small, workRadius)?.let { return applyDarkening(it) }
+                } catch (e: Exception) {
+                    Log.w(TAG, "RenderEffect blur failed, falling back to software", e)
+                }
             }
+            return applyDarkening(blurInSoftware(small, workRadius))
         } catch (e: Exception) {
             Log.e(TAG, "Error applying blur", e)
-            applyDarkening(bitmap.copy(Bitmap.Config.ARGB_8888, true))
+            return applyDarkening(bitmap.copy(Bitmap.Config.ARGB_8888, true))
+        } finally {
+            if (small !== bitmap) small.recycle()
         }
     }
-    
+
+    private fun downscale(bitmap: Bitmap): Bitmap {
+        val w = (bitmap.width * WORK_SCALE).roundToInt().coerceAtLeast(1)
+        val h = (bitmap.height * WORK_SCALE).roundToInt().coerceAtLeast(1)
+        // May return the source itself when the size already matches; the caller checks.
+        return Bitmap.createScaledBitmap(bitmap, w, h, true)
+    }
+
     /**
-     * Modern blur using RenderEffect (API 31+).
-     * RenderEffect requires hardware acceleration, so we use a workaround with HardwareBuffer.
+     * Blurs on the GPU via RenderEffect (API 31+). Returns null if nothing was rendered.
+     *
+     * Every native resource is released in `finally`: this runs on each new image, and leaking a
+     * renderer or buffer per image adds up in a process that lives for weeks.
      */
     @RequiresApi(Build.VERSION_CODES.S)
-    private fun applyBlurWithRenderEffect(bitmap: Bitmap, radius: Float): Bitmap {
-        // For blur strength > 25, we downscale first for stronger effect
-        val scaleFactor = if (radius > 25f) {
-            0.25f + (0.75f * (100f - radius) / 75f)
-        } else {
-            1f
-        }
-        
-        // RenderEffect blur radius is limited, so we use downscaling for stronger blur
-        val actualRadius = radius.coerceIn(1f, 25f)
-        
-        // Downscale if needed
-        val scaledBitmap = if (scaleFactor < 1f) {
-            val scaledWidth = (bitmap.width * scaleFactor).toInt().coerceAtLeast(1)
-            val scaledHeight = (bitmap.height * scaleFactor).toInt().coerceAtLeast(1)
-            Bitmap.createScaledBitmap(bitmap, scaledWidth, scaledHeight, true)
-        } else {
-            bitmap
-        }
-        
-        // Create a RenderNode with the blur effect
+    private fun blurWithRenderEffect(source: Bitmap, radius: Float): Bitmap? {
+        val width = source.width
+        val height = source.height
+
         val renderNode = RenderNode("blur")
-        renderNode.setPosition(0, 0, scaledBitmap.width, scaledBitmap.height)
-        
-        // Apply blur effect
-        val blurEffect = RenderEffect.createBlurEffect(
-            actualRadius, actualRadius,
-            Shader.TileMode.CLAMP
-        )
-        renderNode.setRenderEffect(blurEffect)
-        
-        // Draw the bitmap to the render node
-        val canvas = renderNode.beginRecording()
-        canvas.drawBitmap(scaledBitmap, 0f, 0f, null)
-        renderNode.endRecording()
-        
-        // Create output bitmap and render to it using HardwareRenderer
-        val outputBitmap = Bitmap.createBitmap(
-            scaledBitmap.width, scaledBitmap.height,
-            Bitmap.Config.ARGB_8888
-        )
-        
-        // Use ImageReader with HardwareBuffer to render
-        val imageReader = ImageReader.newInstance(
-            scaledBitmap.width, scaledBitmap.height,
-            android.graphics.PixelFormat.RGBA_8888, 1,
-            HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT
-        )
-        
-        val hardwareRenderer = android.graphics.HardwareRenderer()
-        hardwareRenderer.setSurface(imageReader.surface)
-        hardwareRenderer.setContentRoot(renderNode)
-        
-        hardwareRenderer.createRenderRequest()
-            .setWaitForPresent(true)
-            .syncAndDraw()
-        
-        // Get the result
-        val image = imageReader.acquireLatestImage()
-        if (image != null) {
-            val hardwareBuffer = image.hardwareBuffer
-            if (hardwareBuffer != null) {
-                val resultBitmap = Bitmap.wrapHardwareBuffer(hardwareBuffer, null)
-                    ?.copy(Bitmap.Config.ARGB_8888, true)
-                hardwareBuffer.close()
-                image.close()
-                
-                if (resultBitmap != null) {
-                    // Apply darkening
-                    applyDarkening(resultBitmap)
-                    
-                    // Upscale if we downscaled
-                    val finalBitmap = if (scaleFactor < 1f) {
-                        val upscaled = Bitmap.createScaledBitmap(resultBitmap, bitmap.width, bitmap.height, true)
-                        if (scaledBitmap != bitmap) scaledBitmap.recycle()
-                        resultBitmap.recycle()
-                        upscaled
-                    } else {
-                        resultBitmap
-                    }
-                    
-                    hardwareRenderer.destroy()
-                    imageReader.close()
-                    return finalBitmap
-                }
+        var imageReader: ImageReader? = null
+        var renderer: HardwareRenderer? = null
+        var image: Image? = null
+        var buffer: HardwareBuffer? = null
+        var wrapped: Bitmap? = null
+        try {
+            renderNode.setPosition(0, 0, width, height)
+            renderNode.setRenderEffect(
+                RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP)
+            )
+            val canvas = renderNode.beginRecording()
+            try {
+                canvas.drawBitmap(source, 0f, 0f, null)
+            } finally {
+                renderNode.endRecording()
             }
-            image.close()
+
+            imageReader = ImageReader.newInstance(
+                width, height, PixelFormat.RGBA_8888, 1,
+                HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT
+            )
+            renderer = HardwareRenderer().apply {
+                setSurface(imageReader.surface)
+                setContentRoot(renderNode)
+            }
+            renderer.createRenderRequest().setWaitForPresent(true).syncAndDraw()
+
+            image = imageReader.acquireLatestImage() ?: return null
+            buffer = image.hardwareBuffer ?: return null
+            wrapped = Bitmap.wrapHardwareBuffer(buffer, null) ?: return null
+            return wrapped.copy(Bitmap.Config.ARGB_8888, true)
+        } finally {
+            wrapped?.recycle()
+            buffer?.close()
+            image?.close()
+            renderer?.destroy()
+            imageReader?.close()
+            renderNode.discardDisplayList()
         }
-        
-        hardwareRenderer.destroy()
-        imageReader.close()
-        
-        // Fallback to StackBlur if RenderEffect fails
-        return applyBlurWithStackBlur(bitmap, radius)
     }
-    
-    /**
-     * StackBlur algorithm - fast software blur that works on all API levels.
-     * Based on Mario Klingemann's StackBlur algorithm.
-     */
-    private fun applyBlurWithStackBlur(bitmap: Bitmap, radius: Float): Bitmap {
-        // For blur strength > 25, we downscale first for stronger effect
-        val scaleFactor = if (radius > 25f) {
-            0.25f + (0.75f * (100f - radius) / 75f)
-        } else {
-            1f
-        }
-        
-        // StackBlur works well with larger radius values
-        val actualRadius = ((radius / 100f) * 25f).toInt().coerceIn(1, 25)
-        
-        // Downscale if needed
-        val scaledBitmap = if (scaleFactor < 1f) {
-            val scaledWidth = (bitmap.width * scaleFactor).toInt().coerceAtLeast(1)
-            val scaledHeight = (bitmap.height * scaleFactor).toInt().coerceAtLeast(1)
-            Bitmap.createScaledBitmap(bitmap, scaledWidth, scaledHeight, true)
-        } else {
-            bitmap.copy(Bitmap.Config.ARGB_8888, true)
-        }
-        
-        val width = scaledBitmap.width
-        val height = scaledBitmap.height
+
+    /** Software blur for API 30 and below (and if RenderEffect fails). */
+    private fun blurInSoftware(source: Bitmap, radius: Float): Bitmap {
+        val width = source.width
+        val height = source.height
         val pixels = IntArray(width * height)
-        scaledBitmap.getPixels(pixels, 0, width, 0, 0, width, height)
-        
-        // Apply horizontal blur
-        blurHorizontal(pixels, width, height, actualRadius)
-        
-        // Apply vertical blur
-        blurVertical(pixels, width, height, actualRadius)
-        
-        // Put pixels back
-        scaledBitmap.setPixels(pixels, 0, width, 0, 0, width, height)
-        
-        // Apply darkening
-        applyDarkening(scaledBitmap)
-        
-        // Upscale if we downscaled
-        return if (scaleFactor < 1f) {
-            val upscaled = Bitmap.createScaledBitmap(scaledBitmap, bitmap.width, bitmap.height, true)
-            scaledBitmap.recycle()
-            upscaled
-        } else {
-            scaledBitmap
-        }
+        source.getPixels(pixels, 0, width, 0, 0, width, height)
+
+        boxBlur(pixels, width, height, boxRadiusFor(radius), BOX_PASSES)
+
+        val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        output.setPixels(pixels, 0, width, 0, 0, width, height)
+        return output
     }
-    
-    private fun blurHorizontal(pixels: IntArray, width: Int, height: Int, radius: Int) {
-        val div = radius * 2 + 1
-        val divSum = (radius + 1) * (radius + 1)
-        
-        val rSum = IntArray(width)
-        val gSum = IntArray(width)
-        val bSum = IntArray(width)
-        
-        for (y in 0 until height) {
-            var rRunning = 0
-            var gRunning = 0
-            var bRunning = 0
-            
-            // Initialize the running sum for the first pixel
-            for (i in -radius..radius) {
-                val x = i.coerceIn(0, width - 1)
-                val pixel = pixels[y * width + x]
-                val weight = radius + 1 - kotlin.math.abs(i)
-                rRunning += ((pixel shr 16) and 0xFF) * weight
-                gRunning += ((pixel shr 8) and 0xFF) * weight
-                bRunning += (pixel and 0xFF) * weight
-            }
-            
-            for (x in 0 until width) {
-                pixels[y * width + x] = (0xFF shl 24) or
-                        ((rRunning / divSum).coerceIn(0, 255) shl 16) or
-                        ((gRunning / divSum).coerceIn(0, 255) shl 8) or
-                        (bRunning / divSum).coerceIn(0, 255)
-                
-                if (x < width - 1) {
-                    // Update running sum
-                    val leftX = (x - radius).coerceIn(0, width - 1)
-                    val rightX = (x + radius + 1).coerceIn(0, width - 1)
-                    val leftPixel = pixels[y * width + leftX]
-                    val rightPixel = pixels[y * width + rightX]
-                    
-                    rRunning += ((rightPixel shr 16) and 0xFF) - ((leftPixel shr 16) and 0xFF)
-                    gRunning += ((rightPixel shr 8) and 0xFF) - ((leftPixel shr 8) and 0xFF)
-                    bRunning += (rightPixel and 0xFF) - (leftPixel and 0xFF)
-                }
-            }
-        }
-    }
-    
-    private fun blurVertical(pixels: IntArray, width: Int, height: Int, radius: Int) {
-        val div = radius * 2 + 1
-        val divSum = (radius + 1) * (radius + 1)
-        
-        for (x in 0 until width) {
-            var rRunning = 0
-            var gRunning = 0
-            var bRunning = 0
-            
-            // Initialize the running sum for the first pixel
-            for (i in -radius..radius) {
-                val y = i.coerceIn(0, height - 1)
-                val pixel = pixels[y * width + x]
-                val weight = radius + 1 - kotlin.math.abs(i)
-                rRunning += ((pixel shr 16) and 0xFF) * weight
-                gRunning += ((pixel shr 8) and 0xFF) * weight
-                bRunning += (pixel and 0xFF) * weight
-            }
-            
-            for (y in 0 until height) {
-                pixels[y * width + x] = (0xFF shl 24) or
-                        ((rRunning / divSum).coerceIn(0, 255) shl 16) or
-                        ((gRunning / divSum).coerceIn(0, 255) shl 8) or
-                        (bRunning / divSum).coerceIn(0, 255)
-                
-                if (y < height - 1) {
-                    // Update running sum
-                    val topY = (y - radius).coerceIn(0, height - 1)
-                    val bottomY = (y + radius + 1).coerceIn(0, height - 1)
-                    val topPixel = pixels[topY * width + x]
-                    val bottomPixel = pixels[bottomY * width + x]
-                    
-                    rRunning += ((bottomPixel shr 16) and 0xFF) - ((topPixel shr 16) and 0xFF)
-                    gRunning += ((bottomPixel shr 8) and 0xFF) - ((topPixel shr 8) and 0xFF)
-                    bRunning += (bottomPixel and 0xFF) - (topPixel and 0xFF)
-                }
-            }
-        }
-    }
-    
+
     /**
-     * Apply a 30% darkening overlay to the bitmap.
+     * Box radius whose [BOX_PASSES]-fold repetition roughly matches RenderEffect's blur radius,
+     * which Android turns into a Gaussian sigma of about `0.577 * radius + 0.5`.
      */
+    internal fun boxRadiusFor(radius: Float): Int =
+        (radius * 0.57735f + 0.5f).roundToInt().coerceAtLeast(1)
+
+    /**
+     * In-place separable box blur of ARGB [pixels], repeated [passes] times.
+     *
+     * Each pass reads from one buffer and writes to another, so a pixel is never averaged with
+     * values that were already blurred in the same pass (which is what produced streaks before).
+     * Edges are clamped. Pure JVM code, so it is unit-tested directly.
+     */
+    internal fun boxBlur(pixels: IntArray, width: Int, height: Int, radius: Int, passes: Int) {
+        require(pixels.size == width * height) { "pixels does not match $width x $height" }
+        if (width <= 0 || height <= 0 || radius <= 0 || passes <= 0) return
+        val scratch = IntArray(pixels.size)
+        repeat(passes) {
+            boxPass(pixels, scratch, width, height, radius, horizontal = true)
+            boxPass(scratch, pixels, width, height, radius, horizontal = false)
+        }
+    }
+
+    /** One 1-D box pass from [src] into [dst], along rows or columns. */
+    private fun boxPass(
+        src: IntArray, dst: IntArray, width: Int, height: Int, radius: Int, horizontal: Boolean
+    ) {
+        val lineCount = if (horizontal) height else width
+        val lineLength = if (horizontal) width else height
+        val step = if (horizontal) 1 else width
+        val window = 2 * radius + 1
+        val last = lineLength - 1
+
+        for (line in 0 until lineCount) {
+            val base = if (horizontal) line * width else line
+            var a = 0; var r = 0; var g = 0; var b = 0
+            // Prime the window centred on index 0, with the edge pixel repeated.
+            for (i in -radius..radius) {
+                val p = src[base + i.coerceIn(0, last) * step]
+                a += p ushr 24; r += (p shr 16) and 0xFF; g += (p shr 8) and 0xFF; b += p and 0xFF
+            }
+            for (i in 0..last) {
+                dst[base + i * step] = ((a / window) shl 24) or ((r / window) shl 16) or
+                    ((g / window) shl 8) or (b / window)
+                // Slide: drop the pixel leaving on the left, add the one entering on the right.
+                val out = src[base + (i - radius).coerceIn(0, last) * step]
+                val inn = src[base + (i + radius + 1).coerceIn(0, last) * step]
+                a += (inn ushr 24) - (out ushr 24)
+                r += ((inn shr 16) and 0xFF) - ((out shr 16) and 0xFF)
+                g += ((inn shr 8) and 0xFF) - ((out shr 8) and 0xFF)
+                b += (inn and 0xFF) - (out and 0xFF)
+            }
+        }
+    }
+
+    /** Applies a 30% darkening overlay to [bitmap] in place. */
     private fun applyDarkening(bitmap: Bitmap): Bitmap {
         val canvas = Canvas(bitmap)
         val paint = Paint()
