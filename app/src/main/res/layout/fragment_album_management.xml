@@ -33,35 +33,37 @@
         app:layout_constraintTop_toTopOf="parent">
 
         <ImageView
-            android:layout_width="80dp"
-            android:layout_height="80dp"
-            android:src="@android:drawable/ic_menu_gallery"
-            android:alpha="0.4"
-            android:contentDescription="No albums" />
+            android:layout_width="96dp"
+            android:layout_height="96dp"
+            android:background="@drawable/bg_icon_circle"
+            android:importantForAccessibility="no"
+            android:padding="26dp"
+            android:src="@drawable/ic_photo_library"
+            app:tint="?attr/colorOnSecondaryContainer" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="24dp"
-            android:text="No Albums Yet"
-            android:textSize="20sp"
-            android:textStyle="bold" />
+            android:text="@string/empty_albums_title"
+            android:textAlignment="center"
+            android:textAppearance="?attr/textAppearanceHeadlineSmall" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="Create your first album to get started"
-            android:textSize="14sp"
-            android:textColor="?android:attr/textColorSecondary"
-            android:textAlignment="center" />
+            android:text="@string/empty_albums_body"
+            android:textAlignment="center"
+            android:textAppearance="?attr/textAppearanceBodyMedium"
+            android:textColor="?attr/colorOnSurfaceVariant" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/create_first_album_button"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="24dp"
-            android:text="Create Album"
+            android:text="@string/new_album"
             app:icon="@drawable/ic_add" />
 
         <com.google.android.material.button.MaterialButton

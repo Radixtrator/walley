@@ -123,6 +123,31 @@
     <string name="rules_priority_location">Location rules win</string>
     <string name="rules_priority_time">Time rules win</string>
     <string name="rules_add">Add rule</string>
+    <string name="delete_rule">Delete rule</string>
+    <string name="rule_name_hint">Rule name</string>
+    <string name="new_time_rule">New time rule</string>
+    <string name="edit_time_rule">Edit time rule</string>
+    <string name="new_location_rule">New location rule</string>
+    <string name="edit_location_rule">Edit location rule</string>
+    <string name="location_name_hint">Place name, e.g. Home</string>
+    <string name="location_pick_on_map">Pick on map</string>
+    <string name="rule_section_trigger">Switch albums</string>
+    <string name="rule_arrive_description">When you get there. Turn off to switch when you leave instead.</string>
+    <string name="rule_leave_description">When you leave. Turn on to switch when you arrive instead.</string>
+    <string name="rule_section_time">When</string>
+    <string name="rule_section_days">On these days</string>
+    <string name="rule_section_albums">Show these albums</string>
+    <string name="rule_no_albums">Create an album first.</string>
+    <string name="rule_enabled">Rule on</string>
+    <string name="rule_active_now">Active now</string>
+    <string name="rule_when_arriving">When you arrive</string>
+    <string name="rule_when_leaving">When you leave</string>
+    <string name="rule_all_day">All day</string>
+    <string name="rule_radius">%1$s radius</string>
+    <plurals name="rule_album_count">
+        <item quantity="one">%d album</item>
+        <item quantity="other">%d albums</item>
+    </plurals>
     <string name="rule_deleted">Rule \u201c%1$s\u201d deleted</string>
     <string name="undo">Undo</string>
     <string name="rule_type_time">Time rule</string>
@@ -152,6 +177,11 @@
     <!-- Activity titles -->
     <string name="map_activity_title">Select location</string>
     <string name="log_viewer_title">Debug logs</string>
+    <string name="logs_refresh">Refresh</string>
+    <string name="logs_filter_app">Walley</string>
+    <string name="logs_show_all">Show all</string>
+    <string name="logs_clear">Clear</string>
+    <string name="logs_app_file">App log file</string>
 
     <!-- Backup / restore -->
     <string name="restore_backup_title">Restore backup</string>
@@ -201,6 +231,12 @@
     <string name="delete">Delete</string>
     <string name="rename">Rename</string>
     <string name="in_slideshow">In slideshow</string>
+    <string name="album_photo">Photo in album</string>
+    <string name="empty_images_title">No photos yet</string>
+    <string name="empty_images_body">Add single photos, or link a whole folder to keep the album in step with it.</string>
+    <string name="empty_albums_title">No albums yet</string>
+    <string name="empty_albums_body">Albums group the photos your wallpaper cycles through.</string>
+    <string name="remove_photo">Remove photo</string>
 
     <!-- Generic -->
     <string name="cancel">Cancel</string>

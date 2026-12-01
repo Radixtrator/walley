@@ -331,7 +331,8 @@ class SettingsFragment : Fragment() {
         val currentWallpaperUri = settingsPrefs.getString("current_wallpaper_uri", null)
 
         if (currentWallpaperUri == null) {
-            binding.currentWallpaperThumbnail.setImageDrawable(null)
+            binding.currentWallpaperThumbnail.scaleType = android.widget.ImageView.ScaleType.CENTER
+            binding.currentWallpaperThumbnail.setImageResource(R.drawable.ic_image)
             binding.currentWallpaperInfo.text = getString(R.string.no_wallpaper_set)
             binding.lastSwitchTime.text = getString(R.string.last_switched_never)
             binding.goToCurrentButton.isEnabled = false
@@ -339,6 +340,7 @@ class SettingsFragment : Fragment() {
         }
 
         val uri = Uri.parse(currentWallpaperUri)
+        binding.currentWallpaperThumbnail.scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
         Glide.with(this)
             .load(uri)
             .override(192, 192)

@@ -148,28 +148,28 @@ Severity: **P0** loses data or crashes · **P1** a visible bug or a broken featu
 
 ## 3. Visual polish ("make it pretty")
 
-- [ ] **Move fully to Material 3.** The app uses an M3 theme but MDC2 widgets:
+- [x] **Move fully to Material 3.** The app uses an M3 theme but MDC2 widgets:
   - Replace `Widget.MaterialComponents.*` buttons, `SwitchMaterial`, `androidx.cardview.CardView` and `AlertDialog.Builder` with `Widget.Material3.*`, `MaterialSwitch`, `MaterialCardView` and `MaterialAlertDialogBuilder`.
-- [ ] **Remove hardcoded colors so dark mode and Material You work.**
+- [x] **Remove hardcoded colors so dark mode and Material You work.**
   - The amber banner in `fragment_settings.xml:28-72` should use `colorTertiaryContainer` and `colorOnTertiaryContainer`.
   - `holo_red_dark` in `item_time_rule.xml:120` should use `?attr/colorError`.
   - The `Color.WHITE` fallback in `LogAdapter.kt:34-39` is invisible in light mode.
   - The white delete "X" with no scrim in `item_image.xml:31` is invisible on light photos.
-- [ ] **Replace the `@android:drawable/ic_menu_*` icons** with outlined Material Symbols vectors tinted `?attr/colorOnSurfaceVariant`.
+- [x] **Replace the `@android:drawable/ic_menu_*` icons** with outlined Material Symbols vectors tinted `?attr/colorOnSurfaceVariant`.
 - [ ] **Define design tokens.** Today:
   - Corner radii vary (8, 12, 16, 24 and 28dp).
   - Elevations vary (2, 4, 6 and 12dp).
   - `dimens.xml` has one unused value.
   - Fix: add `spacing_s/m/l` (8, 16, 24), set `shapeAppearanceCornerMedium/Large` in the theme, and use `CardView.Filled` for lists and `.Elevated` only for the hero card.
-- [ ] **Use a type scale.** Replace the hand-set 24, 20, 18 and 14sp sizes with `?attr/textAppearanceHeadlineSmall`, `TitleMedium`, `BodyMedium` and `LabelLarge`.
-- [ ] **Flatten the rule cards.**
+- [x] **Use a type scale.** Replace the hand-set 24, 20, 18 and 14sp sizes with `?attr/textAppearanceHeadlineSmall`, `TitleMedium`, `BodyMedium` and `LabelLarge`.
+- [x] **Flatten the rule cards.**
   - Today there are cards inside a card, with a 48dp indent and Edit and Delete text buttons.
   - Replace them with M3 list rows: a leading icon, a headline and a supporting line, and a trailing `MaterialSwitch`. Tap a row to edit it; delete from the overflow menu or by swiping.
-- [ ] **Improve the image grid.**
+- [x] **Improve the image grid.** *(Adaptive square tiles and a readable remove button; multi-select still to do.)*
   - Today it is a fixed 3 columns of 120dp-high tiles, which stretch on tablets.
   - Fix: use a responsive span (`widthDp / 120`) and square `ShapeableImageView` tiles with 12dp corners and 2dp gutters.
   - Replace the per-tile "X" with long-press multi-select and a contextual "Delete N" action.
-- [ ] **Albums list.**
+- [x] **Albums list.**
   - Show thumbnails in a rounded `ShapeableImageView`.
   - The "include in slideshow" checkbox reads like "select"; a `MaterialSwitch` or a tonal "In slideshow" chip would be clearer.
   - The placeholder is `ic_launcher_background`, a flat grey square; use `ic_empty_albums` on `colorSurfaceVariant`.

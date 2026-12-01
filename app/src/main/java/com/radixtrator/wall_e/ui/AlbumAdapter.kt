@@ -70,25 +70,29 @@ class AlbumAdapter(
                 )
             )
             
-            // Show slideshow status
-            if (album.isInSlideshow) {
-                binding.slideshowStatus.visibility = View.VISIBLE
-                binding.slideshowStatus.setText(R.string.in_slideshow)
-            } else {
-                binding.slideshowStatus.visibility = View.GONE
-            }
+            // The switch already says whether the album is in the slideshow.
+            binding.slideshowStatus.visibility = View.GONE
             
             // Load thumbnail from first image
+            val thumb = binding.albumThumbnail
             if (album.imageUris.isNotEmpty()) {
+                thumb.scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                thumb.imageTintList = null
                 Glide.with(binding.root.context)
                     .load(Uri.parse(album.imageUris.first()))
-                    .thumbnail(0.1f)
+                    .override(240, 240)
                     .centerCrop()
-                    .placeholder(R.drawable.ic_launcher_background)
-                    .into(binding.albumThumbnail)
+                    .into(thumb)
             } else {
-                // Show placeholder if no images
-                binding.albumThumbnail.setImageResource(R.drawable.ic_launcher_background)
+                // Empty album: a quiet icon on the tile background instead of a black square.
+                Glide.with(binding.root.context).clear(thumb)
+                thumb.scaleType = android.widget.ImageView.ScaleType.CENTER
+                thumb.setImageResource(R.drawable.ic_photo_library)
+                thumb.imageTintList = android.content.res.ColorStateList.valueOf(
+                    com.google.android.material.color.MaterialColors.getColor(
+                        thumb, com.google.android.material.R.attr.colorOnSurfaceVariant
+                    )
+                )
             }
             
             // Click on card to open details

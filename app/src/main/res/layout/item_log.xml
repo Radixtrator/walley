@@ -22,8 +22,8 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="01-18 12:34:56"
-                android:textSize="11sp"
-                android:textColor="?android:attr/textColorSecondary"
+                android:textSize="12sp"
+                android:textColor="?attr/colorOnSurfaceVariant"
                 android:fontFamily="monospace" />
 
             <TextView
@@ -32,7 +32,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
                 android:text="D"
-                android:textSize="11sp"
+                android:textSize="12sp"
                 android:textStyle="bold"
                 android:fontFamily="monospace" />
 
@@ -43,8 +43,8 @@
                 android:layout_weight="1"
                 android:layout_marginStart="8dp"
                 android:text="WallE"
-                android:textSize="11sp"
-                android:textColor="?android:attr/textColorSecondary"
+                android:textSize="12sp"
+                android:textColor="?attr/colorOnSurfaceVariant"
                 android:fontFamily="monospace"
                 android:maxLines="1"
                 android:ellipsize="end" />

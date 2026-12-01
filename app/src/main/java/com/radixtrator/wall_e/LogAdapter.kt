@@ -1,6 +1,5 @@
 package com.radixtrator.wall_e
 
-import android.graphics.Color
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -29,15 +28,16 @@ class LogAdapter(private val logs: List<LogEntry>) : RecyclerView.Adapter<LogAda
         holder.tag.text = log.tag
         holder.message.text = log.message
 
-        // Color code by log level
-        val color = when (log.level) {
-            "E" -> Color.parseColor("#FF5252") // Red for error
-            "W" -> Color.parseColor("#FFA726") // Orange for warning
-            "I" -> Color.parseColor("#42A5F5") // Blue for info
-            "D" -> Color.parseColor("#66BB6A") // Green for debug
-            "V" -> Color.parseColor("#BDBDBD") // Gray for verbose
-            else -> Color.WHITE
+        // Colour-code by level from the theme, so it reads in light and dark mode alike.
+        val view = holder.level
+        val attr = when (log.level) {
+            "E" -> androidx.appcompat.R.attr.colorError
+            "W" -> com.google.android.material.R.attr.colorTertiary
+            "I" -> androidx.appcompat.R.attr.colorPrimary
+            "D" -> com.google.android.material.R.attr.colorSecondary
+            else -> com.google.android.material.R.attr.colorOnSurfaceVariant
         }
+        val color = com.google.android.material.color.MaterialColors.getColor(view, attr)
         holder.level.setTextColor(color)
     }
 

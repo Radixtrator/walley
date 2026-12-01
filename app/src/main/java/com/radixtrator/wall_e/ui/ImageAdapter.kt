@@ -38,8 +38,8 @@ class ImageAdapter(
             // Load image efficiently with Glide
             Glide.with(binding.root.context)
                 .load(Uri.parse(imageUri))
-                .thumbnail(0.1f)  // Load a 10% thumbnail first for instant display
-                .diskCacheStrategy(DiskCacheStrategy.ALL)  // Cache both original & resized
+                .override(360, 360)  // Tiles are small; never decode full-size photos here
+                .diskCacheStrategy(DiskCacheStrategy.ALL)
                 .centerCrop()
                 .into(binding.imageView)
             

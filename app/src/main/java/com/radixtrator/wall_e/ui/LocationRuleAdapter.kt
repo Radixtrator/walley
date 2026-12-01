@@ -44,20 +44,21 @@ class LocationRuleAdapter(
             binding.locationName.text = rule.locationName
             
             // Trigger type
-            binding.triggerType.text = if (rule.triggerOnArrive) {
-                "▶ Activates when arriving"
-            } else {
-                "◀ Activates when leaving"
-            }
-            
-            // Radius and album info
+            val res = binding.root.resources
+            binding.triggerType.setText(
+                if (rule.triggerOnArrive) com.radixtrator.wall_e.R.string.rule_when_arriving
+                else com.radixtrator.wall_e.R.string.rule_when_leaving
+            )
+
             val radiusText = if (rule.radiusMeters >= 1000) {
-                String.format("%.1f km", rule.radiusMeters / 1000)
+                String.format(java.util.Locale.getDefault(), "%.1f km", rule.radiusMeters / 1000)
             } else {
-                "${rule.radiusMeters.toInt()}m"
+                "${rule.radiusMeters.toInt()} m"
             }
-            binding.albumInfo.text = "${rule.albumIds.size} albums • $radiusText radius"
-            
+            binding.albumInfo.text = res.getQuantityString(
+                com.radixtrator.wall_e.R.plurals.rule_album_count, rule.albumIds.size, rule.albumIds.size
+            ) + " · " + res.getString(com.radixtrator.wall_e.R.string.rule_radius, radiusText)
+
             // Coordinates
             binding.coordinates.text = String.format(
                 java.util.Locale.US,

@@ -35,41 +35,46 @@
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btn_refresh"
+                    style="@style/Widget.Material3.Button.TonalButton.Icon"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:layout_marginEnd="4dp"
-                    android:text="Refresh"
-                    app:icon="@android:drawable/ic_menu_rotate" />
+                    android:maxLines="1"
+                    android:text="@string/logs_refresh"
+                    app:icon="@drawable/ic_refresh"
+                    android:layout_marginEnd="8dp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btn_filter"
+                    style="@style/Widget.Material3.Button.TonalButton.Icon"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:layout_marginEnd="4dp"
-                    android:text="Filter WallE"
-                    app:icon="@android:drawable/ic_menu_search" />
+                    android:maxLines="1"
+                    android:text="@string/logs_filter_app"
+                    app:icon="@drawable/ic_search"
+                    android:layout_marginEnd="8dp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btn_clear"
+                    style="@style/Widget.Material3.Button.TonalButton.Icon"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="Clear"
-                    app:icon="@android:drawable/ic_menu_delete"
-                    style="@style/Widget.Material3.Button.TonalButton" />
+                    android:maxLines="1"
+                    android:text="@string/logs_clear"
+                    app:icon="@drawable/ic_delete" />
 
             </LinearLayout>
-            
+
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btn_app_log"
+                style="@style/Widget.Material3.Button.OutlinedButton.Icon"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="16dp"
-                android:text="View App Log File"
-                app:icon="@android:drawable/ic_menu_info_details"
-                style="@style/Widget.Material3.Button.OutlinedButton" />
+                android:text="@string/logs_app_file"
+                app:icon="@drawable/ic_info" />
 
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/recycler_view"

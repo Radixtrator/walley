@@ -26,7 +26,7 @@ class LogViewerActivity : AppCompatActivity() {
 
         setSupportActionBar(binding.toolbar)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
-        supportActionBar?.title = "Debug Logs"
+        supportActionBar?.setTitle(R.string.log_viewer_title)
 
         adapter = LogAdapter(logEntries)
         binding.recyclerView.layoutManager = LinearLayoutManager(this)
@@ -51,7 +51,7 @@ class LogViewerActivity : AppCompatActivity() {
             // Toggle between showing all logs and just WallE logs
             val currentFilter = binding.btnFilter.tag as? Boolean ?: false
             binding.btnFilter.tag = !currentFilter
-            binding.btnFilter.text = if (!currentFilter) "Show All" else "Filter WallE"
+            binding.btnFilter.setText(if (!currentFilter) R.string.logs_show_all else R.string.logs_filter_app)
             loadLogs(!currentFilter)
         }
         

@@ -162,7 +162,9 @@ class AlbumDetailFragment : Fragment() {
         }
         
         binding.imagesRecyclerView.apply {
-            layoutManager = GridLayoutManager(context, 3)
+            // About 120dp per tile: 3 columns on a phone, more on tablets and unfolded screens.
+            val widthDp = resources.configuration.screenWidthDp
+            layoutManager = GridLayoutManager(context, (widthDp / 120).coerceAtLeast(3))
             adapter = imageAdapter
         }
     }

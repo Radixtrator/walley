@@ -146,9 +146,9 @@ class RulesFragment : Fragment(),
         binding.addRuleFab.setOnClickListener { view ->
             val popup = PopupMenu(requireContext(), view)
             popup.menu.add(0, MENU_TIME_RULE, 0, R.string.rule_type_time)
-                .setIcon(android.R.drawable.ic_menu_recent_history)
+                .setIcon(R.drawable.ic_schedule)
             popup.menu.add(0, MENU_LOCATION_RULE, 1, R.string.rule_type_location)
-                .setIcon(android.R.drawable.ic_menu_mylocation)
+                .setIcon(R.drawable.ic_place)
 
             // Public API since Android 10. The old reflection into PopupMenu.mPopup hit the
             // restricted non-SDK list, so it was one platform update away from throwing.

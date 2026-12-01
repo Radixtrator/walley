@@ -14,7 +14,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.activityViewModels
-import com.google.android.material.switchmaterial.SwitchMaterial
+import com.google.android.material.materialswitch.MaterialSwitch
 import com.radixtrator.wall_e.MapActivity
 import com.radixtrator.wall_e.R
 import com.radixtrator.wall_e.data.Album
@@ -83,13 +83,13 @@ class AddLocationRuleDialogFragment : DialogFragment() {
         // Get the rule being edited, if any
         editingRule = arguments?.getSerializable(ARG_EDITING_RULE) as? LocationRule
         
-        val builder = AlertDialog.Builder(requireActivity())
+        val builder = com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
         val inflater = requireActivity().layoutInflater
         val view = inflater.inflate(R.layout.dialog_add_location_rule, null)
         dialogView = view // Store reference for use in mapActivityResultLauncher
 
         locationNameEditText = view.findViewById<EditText>(R.id.location_name_edit_text)
-        val triggerSwitch = view.findViewById<SwitchMaterial>(R.id.trigger_switch)
+        val triggerSwitch = view.findViewById<MaterialSwitch>(R.id.trigger_switch)
         val triggerDescription = view.findViewById<TextView>(R.id.trigger_description)
         val albumListView = view.findViewById<ListView>(R.id.album_list_view)
         val noAlbumsTextView = view.findViewById<TextView>(R.id.no_albums_text_view)
@@ -119,11 +119,11 @@ class AddLocationRuleDialogFragment : DialogFragment() {
         // Set up trigger switch with dynamic labels
         triggerSwitch.setOnCheckedChangeListener { _, isChecked ->
             if (isChecked) {
-                triggerSwitch.text = "When Arriving"
-                triggerDescription.text = "Albums activate when you enter this location"
+                triggerSwitch.setText(R.string.rule_when_arriving)
+                triggerDescription.setText(R.string.rule_arrive_description)
             } else {
-                triggerSwitch.text = "When Leaving"
-                triggerDescription.text = "Albums activate when you leave this location"
+                triggerSwitch.setText(R.string.rule_when_leaving)
+                triggerDescription.setText(R.string.rule_leave_description)
             }
         }
 
@@ -134,6 +134,7 @@ class AddLocationRuleDialogFragment : DialogFragment() {
         }
 
         builder.setView(view)
+            .setTitle(if (editingRule != null) R.string.edit_location_rule else R.string.new_location_rule)
             .setPositiveButton(if (editingRule != null) "Save" else "Add") { _, _ ->
                 val locationName = locationNameEditText?.text.toString()
                 val triggerOnArrive = triggerSwitch.isChecked

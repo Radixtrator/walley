@@ -40,14 +40,14 @@ class TimeRuleAdapter(
             
             // Time range
             val ctx = binding.root.context
-            binding.timeRange.text = if (rule.isAllDay()) "All day"
+            binding.timeRange.text = if (rule.isAllDay()) ctx.getString(com.radixtrator.wall_e.R.string.rule_all_day)
                 else "${ctx.formatClock(rule.startHour, rule.startMinute)} – ${ctx.formatClock(rule.endHour, rule.endMinute)}"
             
             // Days of week
             binding.daysOfWeek.text = rule.getFormattedDays()
             
             // Album count
-            binding.albumInfo.text = "${rule.albumIds.size} album${if (rule.albumIds.size != 1) "s" else ""}"
+            binding.albumInfo.text = binding.root.resources.getQuantityString(com.radixtrator.wall_e.R.plurals.rule_album_count, rule.albumIds.size, rule.albumIds.size)
             
             // Active indicator
             if (rule.isEnabled && rule.isActiveNow()) {

@@ -66,7 +66,7 @@ class AddTimeRuleDialogFragment : DialogFragment() {
         // Get the rule being edited, if any
         editingRule = arguments?.getSerializable(ARG_EDITING_RULE) as? TimeRule
         
-        val builder = AlertDialog.Builder(requireActivity())
+        val builder = com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
         val inflater = requireActivity().layoutInflater
         val view = inflater.inflate(R.layout.dialog_add_time_rule, null)
         dialogView = view
@@ -179,7 +179,7 @@ class AddTimeRuleDialogFragment : DialogFragment() {
         var albums: List<Album> = emptyList()
 
         builder.setView(view)
-            .setTitle(if (editingRule != null) "Edit Time Rule" else "Add Time Rule")
+            .setTitle(if (editingRule != null) R.string.edit_time_rule else R.string.new_time_rule)
             .setPositiveButton(if (editingRule != null) "Save" else "Add") { _, _ ->
                 val ruleName = ruleNameEditText?.text.toString()
                 val selectedDays = getSelectedDays()
