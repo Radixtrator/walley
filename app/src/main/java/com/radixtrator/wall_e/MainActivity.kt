@@ -7,6 +7,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentManager
 import androidx.core.view.WindowInsetsCompat
 import com.google.android.material.tabs.TabLayoutMediator
 import com.radixtrator.wall_e.databinding.ActivityMainBinding
@@ -77,9 +79,24 @@ class MainActivity : AppCompatActivity(),
 
         // The album detail screen lives on the back stack. Derive everything from it, so the
         // screen survives rotation and Back always matches what's visible.
-        supportFragmentManager.addOnBackStackChangedListener { updateDetailVisibility() }
+        //
+        // With predictive back (gesture navigation, targetSdk 34+), FragmentManager calls
+        // onBackStackChanged when the swipe *starts* — while the entry is still on the stack —
+        // and only onBackStackChangeCommitted when it finishes, before the count has dropped.
+        // Reading the count right away would leave an empty detail screen behind, so every
+        // callback re-checks once the FragmentManager has settled.
+        supportFragmentManager.addOnBackStackChangedListener(object : FragmentManager.OnBackStackChangedListener {
+            override fun onBackStackChanged() = scheduleDetailVisibilityUpdate()
+            override fun onBackStackChangeCommitted(fragment: Fragment, pop: Boolean) =
+                scheduleDetailVisibilityUpdate()
+            override fun onBackStackChangeCancelled() = scheduleDetailVisibilityUpdate()
+        })
         binding.toolbar.setNavigationOnClickListener { supportFragmentManager.popBackStack() }
         updateDetailVisibility()
+    }
+
+    private fun scheduleDetailVisibilityUpdate() {
+        binding.root.post { updateDetailVisibility() }
     }
 
     private fun updateDetailVisibility() {
