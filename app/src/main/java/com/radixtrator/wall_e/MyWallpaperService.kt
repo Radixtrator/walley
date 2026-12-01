@@ -57,6 +57,10 @@ class MyWallpaperService : WallpaperService() {
             Thread(runnable, "walley-decode").apply { priority = Thread.MIN_PRIORITY }
         }
         
+        /** How often, and for how long after waking, to check for an unlock (see unlockWatcher). */
+        private const val UNLOCK_POLL_MS = 200L
+        private const val UNLOCK_WATCH_MS = 30_000L
+
         // Global broadcast receiver to handle timer triggers even when engines are sleeping
         private var globalReceiver: BroadcastReceiver? = null
         private var isGlobalReceiverRegistered = false
@@ -167,6 +171,42 @@ class MyWallpaperService : WallpaperService() {
         private lateinit var settingsPrefs: SharedPreferences
         private lateinit var albumPrefs: SharedPreferences
         private var isKeyguardGoingAway = false // Track when unlocking
+
+        /** Whether the frame on screen right now is the blurred lock-screen version. */
+        private var lastFrameBlurred = false
+
+        /**
+         * Unblurs as soon as the phone is unlocked.
+         *
+         * The unlock used to be detected only through ACTION_USER_PRESENT and the
+         * "keyguardgoingaway" wallpaper command. Neither is guaranteed to reach a wallpaper's
+         * process (some Android versions and OEM builds never deliver either), and then the home
+         * screen stayed blurred until the next image change. So while a blurred frame is on
+         * screen after waking, poll the lock state briefly and redraw the moment it clears.
+         */
+        private var unlockChecksLeft = 0
+        private val unlockWatcher = object : Runnable {
+            override fun run() {
+                if (!isVisible || !lastFrameBlurred || !blurLockscreen) return
+                val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                val power = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                val unlocked = keyguard?.isKeyguardLocked == false && power?.isInteractive != false
+                if (unlocked) {
+                    Log.d("WallE", "Unlock detected by polling - redrawing sharp")
+                    isKeyguardGoingAway = true
+                    drawFrame()
+                    return
+                }
+                if (--unlockChecksLeft > 0) handler.postDelayed(this, UNLOCK_POLL_MS)
+            }
+        }
+
+        private fun watchForUnlock() {
+            handler.removeCallbacks(unlockWatcher)
+            if (!blurLockscreen) return
+            unlockChecksLeft = (UNLOCK_WATCH_MS / UNLOCK_POLL_MS).toInt()
+            handler.postDelayed(unlockWatcher, UNLOCK_POLL_MS)
+        }
         private var drawRetryCount = 0 // Track canvas lock retry attempts
         private val maxDrawRetries = 5 // Maximum retry attempts for canvas lock
         private var isSurfaceValid = false // Track if surface is still valid
@@ -280,6 +320,7 @@ class MyWallpaperService : WallpaperService() {
                         handler.postDelayed({ drawFrame() }, 100)
                         handler.postDelayed({ drawFrame() }, 300)
                         handler.postDelayed({ drawFrame() }, 500)
+                        watchForUnlock()
                     }
                     Intent.ACTION_USER_PRESENT -> {
                         // User unlocked - ensure isKeyguardGoingAway is set even if onCommand didn't fire
@@ -1240,6 +1281,7 @@ class MyWallpaperService : WallpaperService() {
                             // Check if source bitmap is still valid
                             if (sourceBitmap == null || sourceBitmap.isRecycled) {
                                 currentDrawable?.draw(canvas)
+                                lastFrameBlurred = false
                             } else {
                                 // Also check if cached blur is still valid
                                 if (cachedBlurredBitmap == null || cachedBlurredBitmap?.isRecycled == true) {
@@ -1250,9 +1292,11 @@ class MyWallpaperService : WallpaperService() {
                                     val blurredDrawable = BitmapDrawable(resources, cachedBlurredBitmap)
                                     blurredDrawable.bounds = bounds
                                     blurredDrawable.draw(canvas)
+                                    lastFrameBlurred = true
                                 } else {
                                     // Fallback to unblurred if blur failed
                                     currentDrawable?.draw(canvas)
+                                    lastFrameBlurred = false
                                 }
                             }
                         } else {
@@ -1262,6 +1306,7 @@ class MyWallpaperService : WallpaperService() {
                                 cachedBlurredBitmap = null
                             }
                             currentDrawable?.draw(canvas)
+                            lastFrameBlurred = false
                         }
                     }
                 }
@@ -1307,6 +1352,15 @@ class MyWallpaperService : WallpaperService() {
             com.radixtrator.wall_e.data.AppStore.loadAlbums(this@MyWallpaperService)
 
         override fun onTouchEvent(event: MotionEvent) {
+            // Touching the home screen proves the phone is unlocked; if a blurred frame is
+            // still up because the unlock went unnoticed, replace it right away.
+            if (lastFrameBlurred && event.actionMasked == MotionEvent.ACTION_DOWN) {
+                val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                if (keyguard?.isKeyguardLocked == false) {
+                    isKeyguardGoingAway = true
+                    drawFrame()
+                }
+            }
             // Let GestureDetector handle double-tap detection
             gestureDetector.onTouchEvent(event)
             super.onTouchEvent(event)
@@ -1367,6 +1421,7 @@ class MyWallpaperService : WallpaperService() {
             
             // Redraw when we get a command (might happen during AOD transitions)
             drawFrame()
+            if (action == "android.wallpaper.wakingup") watchForUnlock()
             return super.onCommand(action, x, y, z, extras, resultRequested)
         }
 
@@ -1418,6 +1473,8 @@ class MyWallpaperService : WallpaperService() {
                 handler.postDelayed({ drawFrame() }, 250)
                 handler.postDelayed({ drawFrame() }, 500)
                 handler.postDelayed({ drawFrame() }, 1000)
+                // The lock screen may be showing; unblur as soon as it's dismissed.
+                watchForUnlock()
 
                 // Drive the slideshow ourselves while on screen; the alarm covers screen-off.
                 // scheduleNextUpdate also re-arms the alarm, which is a no-op for an already
