@@ -15,6 +15,11 @@
         app:showAsAction="never" />
     
     <item
+        android:id="@+id/action_logs"
+        android:title="@string/action_logs"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/action_onboarding"
         android:title="@string/action_onboarding"
         android:icon="@android:drawable/ic_menu_help"

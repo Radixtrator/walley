@@ -60,11 +60,7 @@ class AddTimeRuleDialogFragment : DialogFragment() {
                                getSelectedDays().isNotEmpty()
     }
     
-    private fun formatTime(hour: Int, minute: Int): String {
-        val hour12 = if (hour == 0) 12 else if (hour > 12) hour - 12 else hour
-        val amPm = if (hour < 12) "AM" else "PM"
-        return String.format("%d:%02d %s", hour12, minute, amPm)
-    }
+    private fun formatTime(hour: Int, minute: Int): String = requireContext().formatClock(hour, minute)
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         // Get the rule being edited, if any
@@ -124,7 +120,7 @@ class AddTimeRuleDialogFragment : DialogFragment() {
                 startHour = hourOfDay
                 startMinute = minute
                 startTimeButton.text = formatTime(startHour, startMinute)
-            }, startHour, startMinute, false).show()
+            }, startHour, startMinute, android.text.format.DateFormat.is24HourFormat(requireContext())).show()
         }
         
         endTimeButton.setOnClickListener {
@@ -132,7 +128,7 @@ class AddTimeRuleDialogFragment : DialogFragment() {
                 endHour = hourOfDay
                 endMinute = minute
                 endTimeButton.text = formatTime(endHour, endMinute)
-            }, endHour, endMinute, false).show()
+            }, endHour, endMinute, android.text.format.DateFormat.is24HourFormat(requireContext())).show()
         }
         
         // Quick select button handlers

@@ -36,6 +36,15 @@ fun View.applySystemBarPadding() {
     }
 }
 
+/** Formats a time of day the way the user's clock does (12- or 24-hour, local style). */
+fun Context.formatClock(hour: Int, minute: Int): String {
+    val calendar = java.util.Calendar.getInstance().apply {
+        set(java.util.Calendar.HOUR_OF_DAY, hour)
+        set(java.util.Calendar.MINUTE, minute)
+    }
+    return android.text.format.DateFormat.getTimeFormat(this).format(calendar.time)
+}
+
 /**
  * Opens the system live-wallpaper preview with Walley preselected. Some OEM builds ship
  * without that preview activity, so fall back to the plain picker list, then to a message.

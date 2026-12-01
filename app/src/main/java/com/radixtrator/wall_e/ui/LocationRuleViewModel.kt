@@ -41,7 +41,11 @@ class LocationRuleViewModel(application: Application) : AndroidViewModel(applica
             ?.let { _locationRules.value = it.toMutableList() }
     }
 
-    fun addLocationRule(rule: LocationRule) = update { it + rule }
+    /** Adds [rule] at [index] (e.g. to undo a delete), or at the end when [index] is -1. */
+    fun addLocationRule(rule: LocationRule, index: Int = -1) = update { rules ->
+        if (rules.any { it.id == rule.id }) rules
+        else rules.toMutableList().apply { if (index in 0..size) add(index, rule) else add(rule) }
+    }
 
     fun deleteLocationRule(ruleId: Long) = update { rules -> rules.filterNot { it.id == ruleId } }
 

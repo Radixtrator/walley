@@ -80,6 +80,12 @@ class AlbumViewModel(private val application: Application) : ViewModel() {
 
     fun deleteAlbum(albumId: Long) = update { albums -> albums.filterNot { it.id == albumId } }
 
+    /** Puts a deleted [album] back at [index], e.g. to undo a delete. */
+    fun restoreAlbum(album: Album, index: Int) = update { albums ->
+        if (albums.any { it.id == album.id }) albums
+        else albums.toMutableList().apply { add(index.coerceIn(0, size), album) }
+    }
+
     fun setAlbumFolderUri(albumId: Long, folderUri: String) =
         updateAlbum(albumId) { it.copy(folderUri = folderUri) }
 

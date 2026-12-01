@@ -41,7 +41,11 @@ class TimeRuleViewModel(application: Application) : AndroidViewModel(application
             ?.let { _timeRules.value = it.toMutableList() }
     }
 
-    fun addTimeRule(rule: TimeRule) = update { it + rule }
+    /** Adds [rule] at [index] (e.g. to undo a delete), or at the end when [index] is -1. */
+    fun addTimeRule(rule: TimeRule, index: Int = -1) = update { rules ->
+        if (rules.any { it.id == rule.id }) rules
+        else rules.toMutableList().apply { if (index in 0..size) add(index, rule) else add(rule) }
+    }
 
     fun deleteTimeRule(ruleId: Long) = update { rules -> rules.filterNot { it.id == ruleId } }
 

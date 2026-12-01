@@ -8,8 +8,12 @@ import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.widget.EditText
-import android.widget.Toast
+import androidx.core.widget.doAfterTextChanged
+import androidx.lifecycle.lifecycleScope
+import com.google.android.material.snackbar.Snackbar
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
@@ -88,20 +92,17 @@ class AlbumDetailFragment : Fragment() {
         }
 
         if (persisted.isEmpty()) {
-            Toast.makeText(context, R.string.album_images_not_persistable, Toast.LENGTH_LONG).show()
+            showMessage(getString(R.string.album_images_not_persistable))
             return
         }
 
         albumViewModel.addImagesToAlbum(albumId, persisted.map { it.toString() })
 
         val skipped = uris.size - persisted.size
-        if (skipped > 0) {
-            Toast.makeText(
-                context,
-                getString(R.string.album_images_partially_added, persisted.size, skipped),
-                Toast.LENGTH_LONG
-            ).show()
-        }
+        showMessage(
+            if (skipped > 0) getString(R.string.album_images_partially_added, persisted.size, skipped)
+            else resources.getQuantityString(R.plurals.images_added, persisted.size, persisted.size)
+        )
     }
 
     // Folder picker
@@ -118,8 +119,8 @@ class AlbumDetailFragment : Fragment() {
                 albumViewModel.setAlbumFolderUri(albumId, folderUri.toString())
                 loadImagesFromFolder(folderUri)
             } catch (e: SecurityException) {
-                e.printStackTrace()
-                Toast.makeText(context, "Failed to access folder", Toast.LENGTH_SHORT).show()
+                Log.w(TAG, "Could not persist access to folder $folderUri", e)
+                showMessage(getString(R.string.folder_read_error))
             }
         }
     }
@@ -150,7 +151,7 @@ class AlbumDetailFragment : Fragment() {
             setupClickListeners()
         } catch (e: Exception) {
             Log.e(TAG, "Error in onViewCreated", e)
-            Toast.makeText(context, "Error loading album: ${e.message}", Toast.LENGTH_LONG).show()
+            showMessage("Error loading album: ${e.message}")
         }
     }
 
@@ -170,16 +171,19 @@ class AlbumDetailFragment : Fragment() {
             val album = albums?.find { it.id == albumId }
             if (album != null) {
                 binding.albumNameTitle.text = album.name
+                val count = album.imageUris.size
+                binding.albumSubtitle.text = resources.getQuantityString(R.plurals.image_count, count, count)
+                // Refresh only makes sense for albums linked to a folder.
+                binding.refreshAlbumButton.visibility = if (album.folderUri != null) View.VISIBLE else View.GONE
                 imageAdapter.updateImages(album.imageUris)
                 updateEmptyState(album.imageUris.isEmpty())
             } else {
-                // Album not found, show error and go back
-                Toast.makeText(context, "Album not found", Toast.LENGTH_SHORT).show()
+                // Album was deleted (or restored away); leave the screen.
                 parentFragmentManager.popBackStack()
             }
         }
     }
-    
+
     private fun updateEmptyState(isEmpty: Boolean) {
         binding.emptyState.visibility = if (isEmpty) View.VISIBLE else View.GONE
         binding.imagesRecyclerView.visibility = if (isEmpty) View.GONE else View.VISIBLE
@@ -196,9 +200,8 @@ class AlbumDetailFragment : Fragment() {
             showImageSourceDialog()
         }
         
-        binding.albumNameTitle.setOnClickListener {
-            showRenameDialog()
-        }
+        binding.albumNameTitle.setOnClickListener { showRenameDialog() }
+        binding.renameAlbumButton.setOnClickListener { showRenameDialog() }
         
         binding.refreshAlbumButton.setOnClickListener {
             refreshAlbum()
@@ -223,15 +226,15 @@ class AlbumDetailFragment : Fragment() {
             .show()
     }
 
-    private fun loadImagesFromFolder(folderUri: Uri) {
-        val imageUris = mutableListOf<String>()
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
-            folderUri,
-            DocumentsContract.getTreeDocumentId(folderUri)
-        )
-
-        try {
-            requireContext().contentResolver.query(
+    /** Lists the images directly inside [folderUri]. Runs on a background thread. */
+    private suspend fun scanFolder(context: android.content.Context, folderUri: Uri): List<String> =
+        withContext(Dispatchers.IO) {
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
+                folderUri,
+                DocumentsContract.getTreeDocumentId(folderUri)
+            )
+            val imageUris = mutableListOf<String>()
+            context.contentResolver.query(
                 childrenUri,
                 arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_MIME_TYPE),
                 null,
@@ -240,75 +243,71 @@ class AlbumDetailFragment : Fragment() {
             )?.use { cursor ->
                 val documentIdColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
                 val mimeTypeColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
-
                 while (cursor.moveToNext()) {
-                    val documentId = cursor.getString(documentIdColumn)
-                    val mimeType = cursor.getString(mimeTypeColumn)
-
-                    if (mimeType?.startsWith("image/") == true) {
-                        val documentUri = DocumentsContract.buildDocumentUriUsingTree(folderUri, documentId)
-                        imageUris.add(documentUri.toString())
+                    if (cursor.getString(mimeTypeColumn)?.startsWith("image/") == true) {
+                        val documentId = cursor.getString(documentIdColumn)
+                        imageUris.add(DocumentsContract.buildDocumentUriUsingTree(folderUri, documentId).toString())
                     }
                 }
             }
+            imageUris
+        }
 
+    /** Runs [block] with the progress bar showing and the folder actions disabled. */
+    private fun runFolderTask(block: suspend () -> Unit) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            setFolderBusy(true)
+            try {
+                block()
+            } catch (e: Exception) {
+                Log.e(TAG, "Folder scan failed", e)
+                showMessage(getString(R.string.folder_read_error))
+            } finally {
+                setFolderBusy(false)
+            }
+        }
+    }
+
+    private fun setFolderBusy(busy: Boolean) {
+        val binding = _binding ?: return
+        binding.folderProgress.visibility = if (busy) View.VISIBLE else View.GONE
+        binding.refreshAlbumButton.isEnabled = !busy
+        binding.addImagesFab.isEnabled = !busy
+    }
+
+    private fun loadImagesFromFolder(folderUri: Uri) {
+        val context = requireContext().applicationContext
+        runFolderTask {
+            val imageUris = scanFolder(context, folderUri)
             if (imageUris.isNotEmpty()) {
                 albumViewModel.addImagesToAlbum(albumId, imageUris)
-                Toast.makeText(context, "Added ${imageUris.size} images", Toast.LENGTH_SHORT).show()
+                showMessage(resources.getQuantityString(R.plurals.images_added, imageUris.size, imageUris.size))
             } else {
-                Toast.makeText(context, "No images found in folder", Toast.LENGTH_SHORT).show()
+                showMessage(getString(R.string.no_images_in_folder))
             }
-        } catch (e: Exception) {
-            e.printStackTrace()
-            Toast.makeText(context, "Error loading images from folder", Toast.LENGTH_SHORT).show()
         }
     }
 
     private fun refreshAlbum() {
-        val album = albumViewModel.getAlbumById(albumId)
-        val folderUriString = album?.folderUri
-        
-        if (folderUriString == null) {
-            Toast.makeText(context, "This album doesn't have a linked folder. Add images using 'Entire Folder' to enable refresh.", Toast.LENGTH_LONG).show()
-            return
-        }
-        
+        val folderUriString = albumViewModel.getAlbumById(albumId)?.folderUri ?: return
         val folderUri = Uri.parse(folderUriString)
-        val imageUris = mutableListOf<String>()
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
-            folderUri,
-            DocumentsContract.getTreeDocumentId(folderUri)
-        )
-
-        try {
-            requireContext().contentResolver.query(
-                childrenUri,
-                arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_MIME_TYPE),
-                null,
-                null,
-                null
-            )?.use { cursor ->
-                val documentIdColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-                val mimeTypeColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
-
-                while (cursor.moveToNext()) {
-                    val documentId = cursor.getString(documentIdColumn)
-                    val mimeType = cursor.getString(mimeTypeColumn)
-
-                    if (mimeType?.startsWith("image/") == true) {
-                        val documentUri = DocumentsContract.buildDocumentUriUsingTree(folderUri, documentId)
-                        imageUris.add(documentUri.toString())
-                    }
-                }
-            }
-
-            // Replace all images with freshly scanned ones
-            albumViewModel.refreshAlbumImages(albumId, imageUris)
-            Toast.makeText(context, "Refreshed: Found ${imageUris.size} images", Toast.LENGTH_SHORT).show()
-        } catch (e: Exception) {
-            e.printStackTrace()
-            Toast.makeText(context, "Error refreshing album. Make sure the folder still exists.", Toast.LENGTH_LONG).show()
+        val context = requireContext().applicationContext
+        runFolderTask {
+            val scanned = scanFolder(context, folderUri)
+            // Replace only the images that came from this folder; keep ones added one by one.
+            val treePrefix = "$folderUriString/document/"
+            val current = albumViewModel.getAlbumById(albumId)?.imageUris.orEmpty()
+            val kept = current.filterNot { it.startsWith(treePrefix) }
+            albumViewModel.refreshAlbumImages(albumId, kept + scanned)
+            showMessage(resources.getQuantityString(R.plurals.images_refreshed, scanned.size, scanned.size))
         }
+    }
+
+    private fun showMessage(message: String) {
+        val binding = _binding ?: return
+        Snackbar.make(binding.root, message, Snackbar.LENGTH_LONG)
+            .setAnchorView(binding.addImagesFab.takeIf { it.isShown })
+            .show()
     }
 
     private fun showDeleteConfirmation(imageUri: String) {
@@ -356,32 +355,36 @@ class AlbumDetailFragment : Fragment() {
 
     private fun showRenameDialog() {
         val album = albumViewModel.getAlbumById(albumId) ?: return
-        
-        val editText = EditText(requireContext()).apply {
+        val density = resources.displayMetrics.density
+
+        val input = com.google.android.material.textfield.TextInputEditText(requireContext()).apply {
             setText(album.name)
-            hint = "Album name"
-            setPadding(48, 32, 48, 32)
-            // Select all text for easy replacement
+            setSingleLine()
             selectAll()
         }
-        
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle("Rename Album")
-            .setView(editText)
-            .setPositiveButton("Rename") { _, _ ->
-                val newName = editText.text.toString().trim()
-                if (newName.isNotEmpty()) {
-                    albumViewModel.renameAlbum(albumId, newName)
-                    Toast.makeText(context, "Album renamed", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(context, "Album name cannot be empty", Toast.LENGTH_SHORT).show()
-                }
+        val inputLayout = com.google.android.material.textfield.TextInputLayout(requireContext()).apply {
+            hint = getString(R.string.album_name_hint)
+            addView(input)
+        }
+        val container = android.widget.FrameLayout(requireContext()).apply {
+            setPadding((24 * density).toInt(), (8 * density).toInt(), (24 * density).toInt(), 0)
+            addView(inputLayout)
+        }
+
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.rename_album)
+            .setView(container)
+            .setPositiveButton(R.string.rename) { _, _ ->
+                albumViewModel.renameAlbum(albumId, input.text.toString().trim())
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(R.string.cancel, null)
             .show()
-        
-        // Focus the EditText and show keyboard
-        editText.requestFocus()
+
+        // A blank name can't be saved, so the button says so instead of failing afterwards.
+        val renameButton = dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+        input.doAfterTextChanged { renameButton.isEnabled = !it.isNullOrBlank() }
+        input.requestFocus()
+        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
     }
 
     override fun onDestroyView() {

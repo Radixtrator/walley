@@ -6,6 +6,7 @@
     <string name="action_restore">Restore</string>
     <string name="action_onboarding">Show Tutorial</string>
     <string name="action_about">About</string>
+    <string name="action_logs">Debug logs</string>
 
     <!-- Onboarding -->
     <string name="onboarding_skip">Skip</string>
@@ -14,7 +15,7 @@
     <string name="onboarding_welcome_title">Welcome to Walley</string>
     <string name="onboarding_welcome_body">Walley turns your own photos into a live wallpaper that changes on its own throughout the day.</string>
     <string name="onboarding_albums_title">Organise your photos</string>
-    <string name="onboarding_albums_body">Group photos into albums. Pick a whole folder and Walley keeps it in sync as you add new pictures.</string>
+    <string name="onboarding_albums_body">Group photos into albums. Link a whole folder, then tap Refresh in the album to pick up new pictures.</string>
     <string name="onboarding_automation_title">Smart automation</string>
     <string name="onboarding_automation_body">Set time and location rules so a different album appears at work, at home, or after sunset. Every feature is free.</string>
     <string name="onboarding_activate_title">Set Walley as your wallpaper</string>
@@ -44,9 +45,40 @@
     <!-- Settings -->
     <string name="settings_tab">Settings</string>
     <string name="albums_tab">Albums</string>
+    <string name="rules_tab">Rules</string>
     <string name="last_switched">Last switched: %1$s</string>
     <string name="last_switched_never">Last switched: --</string>
     <string name="no_wallpaper_set">No wallpaper set</string>
+    <string name="set_wallpaper_title">Walley isn\'t your wallpaper yet</string>
+    <string name="set_wallpaper_body">Set it as your live wallpaper to see your photos.</string>
+    <string name="set_wallpaper_action">Set</string>
+    <string name="current_wallpaper">Current wallpaper</string>
+    <string name="current_wallpaper_thumbnail">Current wallpaper preview</string>
+    <string name="view">View</string>
+    <string name="could_not_open_image">No app can open this image.</string>
+    <string name="settings_section_slideshow">Slideshow</string>
+    <string name="settings_section_gestures">Gestures &amp; lock screen</string>
+    <string name="interval_label">Change photo every</string>
+    <string name="interval_1m">1 min</string>
+    <string name="interval_5m">5 min</string>
+    <string name="interval_15m">15 min</string>
+    <string name="interval_1h">1 hour</string>
+    <string name="interval_6h">6 hours</string>
+    <string name="interval_custom">Custom</string>
+    <string name="interval_every">Every</string>
+    <string name="interval_unit">Unit</string>
+    <string name="interval_error_empty">Enter a number</string>
+    <string name="interval_error_min_seconds">At least 5 seconds</string>
+    <string name="setting_shuffle">Shuffle</string>
+    <string name="setting_shuffle_summary">Show photos in random order, without repeats until all have been shown</string>
+    <string name="setting_double_tap">Double-tap for next photo</string>
+    <string name="setting_double_tap_summary">Double-tap an empty spot on your home screen to skip ahead</string>
+    <string name="setting_blur">Blur lock screen</string>
+    <string name="setting_blur_summary">Soften the photo while your phone is locked</string>
+    <string name="setting_blur_strength">Blur strength</string>
+    <string name="backup_saved">Backup saved to Downloads</string>
+    <string name="backup_failed">Couldn\'t create a backup</string>
+    <string name="open">Open</string>
 
     <!-- Albums -->
     <string name="album_add_images">Add images</string>
@@ -54,6 +86,20 @@
     <string name="album_images_partially_added">Added %1$d images. %2$d could not be added because Walley was not granted lasting access.</string>
 
     <!-- Rules -->
+    <string name="rules_intro">Rules pick which albums are in the slideshow, based on the time or where you are.</string>
+    <string name="rules_time_header">Time rules</string>
+    <string name="rules_time_description">Switch albums at set times of day.</string>
+    <string name="rules_time_empty">No time rules yet. Tap Add rule to show different albums in the morning, at night or at weekends.</string>
+    <string name="rules_location_header">Location rules</string>
+    <string name="rules_location_description">Switch albums when you arrive at or leave a place.</string>
+    <string name="rules_location_empty">No location rules yet. Tap Add rule to show a different album at home or at work.</string>
+    <string name="rules_priority_header">When rules overlap</string>
+    <string name="rules_priority_description">Which rule wins if a time rule and a location rule apply at the same time.</string>
+    <string name="rules_priority_location">Location rules win</string>
+    <string name="rules_priority_time">Time rules win</string>
+    <string name="rules_add">Add rule</string>
+    <string name="rule_deleted">Rule \u201c%1$s\u201d deleted</string>
+    <string name="undo">Undo</string>
     <string name="rule_type_time">Time rule</string>
     <string name="rule_type_location">Location rule</string>
 
@@ -86,6 +132,42 @@
     <string name="restore_backup_title">Restore backup</string>
     <string name="restore_backup_body">This replaces all your current albums, rules and settings with the contents of the backup file. Continue?</string>
     <string name="restore_backup_confirm">Restore</string>
+
+    <plurals name="restore_done_albums">
+        <item quantity="one">Restored %d album</item>
+        <item quantity="other">Restored %d albums</item>
+    </plurals>
+    <plurals name="restore_done_rules">
+        <item quantity="one">%d rule</item>
+        <item quantity="other">%d rules</item>
+    </plurals>
+    <plurals name="image_count">
+        <item quantity="one">%d image</item>
+        <item quantity="other">%d images</item>
+    </plurals>
+    <plurals name="images_added">
+        <item quantity="one">Added %d image</item>
+        <item quantity="other">Added %d images</item>
+    </plurals>
+    <plurals name="images_refreshed">
+        <item quantity="one">Folder refreshed: %d image</item>
+        <item quantity="other">Folder refreshed: %d images</item>
+    </plurals>
+
+    <!-- Album detail -->
+    <string name="rename_album">Rename album</string>
+    <string name="new_album">New album</string>
+    <string name="create">Create</string>
+    <string name="refresh_folder">Refresh from folder</string>
+    <string name="no_images_in_folder">No images found in that folder</string>
+    <string name="folder_read_error">Couldn\'t read that folder. Make sure it still exists.</string>
+    <string name="album_name_hint">Album name</string>
+    <string name="album_deleted">Album \u201c%1$s\u201d deleted</string>
+    <string name="delete_album_title">Delete album?</string>
+    <string name="delete_album_body">\u201c%1$s\u201d will be removed from Walley. Your photos stay on your device.</string>
+    <string name="delete">Delete</string>
+    <string name="rename">Rename</string>
+    <string name="in_slideshow">In slideshow</string>
 
     <!-- Generic -->
     <string name="cancel">Cancel</string>

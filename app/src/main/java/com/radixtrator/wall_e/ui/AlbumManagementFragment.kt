@@ -93,12 +93,22 @@ class AlbumManagementFragment : Fragment() {
 
     private fun showDeleteConfirmation(album: com.radixtrator.wall_e.data.Album) {
         MaterialAlertDialogBuilder(requireContext())
-            .setTitle("Delete Album")
-            .setMessage("Are you sure you want to delete \"${album.name}\"? This will also remove all images from this album.")
-            .setPositiveButton("Delete") { _, _ ->
-                albumViewModel.deleteAlbum(album.id)
-            }
-            .setNegativeButton("Cancel", null)
+            .setTitle(R.string.delete_album_title)
+            .setMessage(getString(R.string.delete_album_body, album.name))
+            .setPositiveButton(R.string.delete) { _, _ -> deleteAlbumWithUndo(album) }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    /** Deletes [album] and offers Undo, which puts it back in the same place with its images. */
+    private fun deleteAlbumWithUndo(album: com.radixtrator.wall_e.data.Album) {
+        val index = albumViewModel.albums.value?.indexOfFirst { it.id == album.id } ?: -1
+        albumViewModel.deleteAlbum(album.id)
+        val binding = _binding ?: return
+        com.google.android.material.snackbar.Snackbar
+            .make(binding.root, getString(R.string.album_deleted, album.name), com.google.android.material.snackbar.Snackbar.LENGTH_LONG)
+            .setAnchorView(binding.addAlbumFab.takeIf { it.isShown })
+            .setAction(R.string.undo) { albumViewModel.restoreAlbum(album, index) }
             .show()
     }
 

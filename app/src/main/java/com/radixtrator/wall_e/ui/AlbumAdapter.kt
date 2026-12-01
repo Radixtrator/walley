@@ -47,16 +47,13 @@ class AlbumAdapter(
             
             // Show image count
             val imageCount = album.imageUris.size
-            binding.albumImageCount.text = if (imageCount == 1) {
-                "1 image"
-            } else {
-                "$imageCount images"
-            }
+            binding.albumImageCount.text = binding.root.resources
+                .getQuantityString(R.plurals.image_count, imageCount, imageCount)
             
             // Show slideshow status
             if (album.isInSlideshow) {
                 binding.slideshowStatus.visibility = View.VISIBLE
-                binding.slideshowStatus.text = "In Slideshow"
+                binding.slideshowStatus.setText(R.string.in_slideshow)
             } else {
                 binding.slideshowStatus.visibility = View.GONE
             }

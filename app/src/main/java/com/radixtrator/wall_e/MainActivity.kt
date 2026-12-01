@@ -2,11 +2,7 @@ package com.radixtrator.wall_e
 
 import android.content.Intent
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.view.View
-import android.widget.Toast
-import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
@@ -29,11 +25,6 @@ class MainActivity : AppCompatActivity(),
     private lateinit var viewPagerAdapter: ViewPagerAdapter
     private val albumViewModel: AlbumViewModel by viewModels { AlbumViewModelFactory(application) }
     
-    // Secret log viewer activation
-    private var toolbarTapCount = 0
-    private val tapHandler = Handler(Looper.getMainLooper())
-    private val tapResetRunnable = Runnable { toolbarTapCount = 0 }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         
@@ -69,21 +60,6 @@ class MainActivity : AppCompatActivity(),
 
         setSupportActionBar(binding.toolbar)
         
-        // Secret log viewer: tap toolbar 5 times to open
-        binding.toolbar.setOnClickListener {
-            toolbarTapCount++
-            tapHandler.removeCallbacks(tapResetRunnable)
-            
-            if (toolbarTapCount >= 5) {
-                toolbarTapCount = 0
-                Toast.makeText(this, "Opening debug logs...", Toast.LENGTH_SHORT).show()
-                startActivity(Intent(this, LogViewerActivity::class.java))
-            } else {
-                // Reset counter after 2 seconds of inactivity
-                tapHandler.postDelayed(tapResetRunnable, 2000)
-            }
-        }
-
         val viewPager = binding.viewPager
         val tabLayout = binding.tabs
 
@@ -94,24 +70,25 @@ class MainActivity : AppCompatActivity(),
             tab.text = when (position) {
                 0 -> getString(R.string.settings_tab)
                 1 -> getString(R.string.albums_tab)
+                2 -> getString(R.string.rules_tab)
                 else -> null
             }
         }.attach()
 
-        // Handle back press for fragment navigation
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                if (supportFragmentManager.backStackEntryCount > 0) {
-                    supportFragmentManager.popBackStack()
-                    binding.viewPager.visibility = View.VISIBLE
-                    binding.tabs.visibility = View.VISIBLE
-                    binding.detailFragmentContainer.visibility = View.GONE
-                } else {
-                    isEnabled = false
-                    onBackPressedDispatcher.onBackPressed()
-                }
-            }
-        })
+        // The album detail screen lives on the back stack. Derive everything from it, so the
+        // screen survives rotation and Back always matches what's visible.
+        supportFragmentManager.addOnBackStackChangedListener { updateDetailVisibility() }
+        binding.toolbar.setNavigationOnClickListener { supportFragmentManager.popBackStack() }
+        updateDetailVisibility()
+    }
+
+    private fun updateDetailVisibility() {
+        val detailOpen = supportFragmentManager.backStackEntryCount > 0
+        binding.viewPager.visibility = if (detailOpen) View.GONE else View.VISIBLE
+        binding.tabs.visibility = if (detailOpen) View.GONE else View.VISIBLE
+        binding.detailFragmentContainer.visibility = if (detailOpen) View.VISIBLE else View.GONE
+        supportActionBar?.setDisplayHomeAsUpEnabled(detailOpen)
+        invalidateMenu()
     }
 
     override fun onAlbumAdded(albumName: String) {
@@ -120,10 +97,7 @@ class MainActivity : AppCompatActivity(),
 
     override fun onAlbumClick(albumId: Long) {
         val fragment = AlbumDetailFragment.newInstance(albumId)
-        binding.viewPager.visibility = View.GONE
-        binding.tabs.visibility = View.GONE
-        binding.detailFragmentContainer.visibility = View.VISIBLE
-        
+
         supportFragmentManager.beginTransaction()
             .setCustomAnimations(
                 R.anim.slide_in_right,

@@ -39,7 +39,9 @@ class TimeRuleAdapter(
             binding.ruleName.text = rule.ruleName
             
             // Time range
-            binding.timeRange.text = if (rule.isAllDay()) "All day" else "${rule.getFormattedStartTime()} - ${rule.getFormattedEndTime()}"
+            val ctx = binding.root.context
+            binding.timeRange.text = if (rule.isAllDay()) "All day"
+                else "${ctx.formatClock(rule.startHour, rule.startMinute)} – ${ctx.formatClock(rule.endHour, rule.endMinute)}"
             
             // Days of week
             binding.daysOfWeek.text = rule.getFormattedDays()

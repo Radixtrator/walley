@@ -58,11 +58,11 @@ Severity: **P0** loses data or crashes · **P1** a visible bug or a broken featu
   - Fix: add or remove only the geofence that changed.
 - [ ] **The first image is skipped as soon as the wallpaper becomes visible.** At `MyWallpaperService.kt:463-527`, `last_switch_time` isn't written on reload or on the first load, so `catchUpIfOverdue` moves on at once. Fix: write it in `startTransition`.
 - [ ] **Camera photos can appear rotated.** EXIF orientation is ignored at `MyWallpaperService.kt:965`; `ImageDecoder` or `ExifInterface` would fix it. *(Fixed on Android 9+ by the ImageDecoder change; Android 7–8 still need `ExifInterface`.)*
-- [ ] **Rescanning a folder deletes images that were added one by one.** At `ui/AlbumDetailFragment.kt:616`, the rescan replaces the whole list. Fix: replace only the URIs that belong to the folder tree.
+- [x] **Rescanning a folder deletes images that were added one by one.** At `ui/AlbumDetailFragment.kt:616`, the rescan replaces the whole list. Fix: replace only the URIs that belong to the folder tree.
 - [ ] **Linking a folder adds duplicates.** *(Duplicates fixed via `distinct()`; the old folder's images still stay.)* In `ui/AlbumDetailFragment.kt:428,566`, `addImagesToAlbum` doesn't deduplicate, and when a different folder is linked the old folder's images stay.
 - [ ] **Persisted URI grants are never released.** No code calls `releasePersistableUriPermission`, and Android caps an app at 512 grants (128 before Android 11). Release the grant when an image, an album or a linked folder is removed.
 - [ ] **Restored URIs have no permission on a new device.** *(The cleanup worker no longer strips them; re-link prompt still missing.)* `AlbumCleanupWorker` then strips them all. After a restore, compare the URIs against `persistedUriPermissions` and ask the user to re-link folders instead of deleting.
-- [ ] **The album detail screen disappears after rotation.**
+- [x] **The album detail screen disappears after rotation.**
   - `MainActivity.kt:105-140`: container visibility is set by hand and never restored, so the restored fragment sits in a container that is `gone`.
   - Fix: derive visibility from `backStackEntryCount`.
 - [x] **The Save button is disabled when editing a location rule.** At `ui/AddLocationRuleDialogFragment.kt:168`, call `updateAddButtonState()` at the end of `onShow` and in the albums observer.
@@ -71,11 +71,11 @@ Severity: **P0** loses data or crashes · **P1** a visible bug or a broken featu
 - [x] **The "Set wallpaper" banner can crash.** At `ui/SettingsFragment.kt:103-110`, `startActivity` has no try/catch, unlike onboarding. Move it into one shared helper with a fallback.
 - [x] **Onboarding and the log viewer draw under the system bars.** *(About fixed too.)*
   - Android 15+ forces edge-to-edge at targetSdk 36. Add `enableEdgeToEdge()` and insets handling, as `MapActivity` does.
-- [ ] **The settings menu stays on top of the album detail screen.** At `SettingsFragment.kt:280`, the menu provider is tied to RESUMED, and pager fragments stay resumed. The detail screen also has no title and no Up arrow.
+- [x] **The settings menu stays on top of the album detail screen.** At `SettingsFragment.kt:280`, the menu provider is tied to RESUMED, and pager fragments stay resumed. The detail screen also has no title and no Up arrow.
 
 ### P2: robustness and performance
 
-- [ ] Folder scan, rescan and backup I/O all run on the main thread, which can cause an ANR on large folders or cloud folders. Move them to `Dispatchers.IO` and show a progress indicator (`AlbumDetailFragment.kt:536-622`, `SettingsFragment.kt:322,339`).
+- [x] Folder scan, rescan and backup I/O all run on the main thread, which can cause an ANR on large folders or cloud folders. Move them to `Dispatchers.IO` and show a progress indicator (`AlbumDetailFragment.kt:536-622`, `SettingsFragment.kt:322,339`). *(Folder scan and rescan fixed; backup and restore file I/O still on the main thread.)*
 - [ ] The engine decodes on the main thread in several places (`MyWallpaperService.kt:393, 405, 511, 602, 821, 1100-1123`), and the screen-state receiver holds the `engines` lock while it decodes.
 - [ ] Preload problems in `MyWallpaperService.kt:648-700, 1404`:
   - It can reorder or skip images.
@@ -102,8 +102,8 @@ Severity: **P0** loses data or crashes · **P1** a visible bug or a broken featu
   - It defaults to (0,0).
   - It allows a 10 m radius, but geofences need about 100 m to work reliably.
 - [ ] `TimeRuleScheduler.kt:47` makes a non-unique immediate check.
-- [ ] The interval field silently saves 0 or an empty value on every keystroke (`SettingsFragment.kt:369`).
-- [ ] Album names can be empty (`AddAlbumDialogFragment.kt:24`).
+- [x] The interval field silently saves 0 or an empty value on every keystroke (`SettingsFragment.kt:369`).
+- [x] Album names can be empty (`AddAlbumDialogFragment.kt:24`).
 - [ ] Clear logs has no confirmation (`LogViewerActivity.kt:34`).
 - [ ] Stale comments mention a Foreground Service and `scheduleAtFixedRate` that are gone (`MyWallpaperService.kt:45, 436`), and `sharedHandler` is unused.
 
@@ -111,24 +111,24 @@ Severity: **P0** loses data or crashes · **P1** a visible bug or a broken featu
 
 ## 2. Usability and UX
 
-- [ ] *(Images: done — Undo Snackbar plus a "Don't ask again for 24 hours" option. Rules and albums still to do.)* **Rules are deleted without confirmation or undo** (`SettingsFragment.kt:163,188`). Use an optimistic delete with an "Undo" Snackbar for rules, images and albums.
-- [ ] **The onboarding copy over-promises.**
+- [x] *(Undo Snackbar for images, rules and albums; images also have "Don't ask again for 24 hours".)* **Rules are deleted without confirmation or undo** (`SettingsFragment.kt:163,188`). Use an optimistic delete with an "Undo" Snackbar for rules, images and albums.
+- [x] **The onboarding copy over-promises.**
   - `res/values/strings.xml:17` says Walley "keeps it in sync as you add new pictures", but folders only refresh when the user taps Refresh.
   - Fix: either add a periodic rescan worker or change the copy.
-- [ ] **Settings is one long, flat page** (`fragment_settings.xml`, 500 lines). Fix:
+- [x] **Settings is one long, flat page** (`fragment_settings.xml`, 500 lines). Fix:
   - Group it under headers: *Slideshow* · *Gestures & lock screen* · *Automation*.
   - Move rules to their own **Rules** tab, with an empty state and a FAB. Today the FAB adds a rule into a collapsed section, so the new rule is invisible.
-- [ ] **The interval, the most important setting, is a bare EditText and Spinner.** Replace it with preset chips (`15 min · 1 h · 6 h · Custom`) or an exposed dropdown menu with validation.
-- [ ] **Hidden gestures.**
+- [x] **The interval, the most important setting, is a bare EditText and Spinner.** Replace it with preset chips (`15 min · 1 h · 6 h · Custom`) or an exposed dropdown menu with validation.
+- [x] **Hidden gestures.**
   - Renaming an album means tapping its title, and nothing shows that the title is tappable. Add a pencil icon or a "Rename" menu item.
   - Double-tap-to-skip has no explanation. Add supporting text to the switch.
   - The debug logs open after a secret 5-tap gesture. Remove it, since About already links to them.
-- [ ] **Toasts are used for feedback.** Use Snackbars for backup, restore, import and refresh results. After a backup, add an "Open" action.
-- [ ] **No loading state while a folder is imported or refreshed.**
-- [ ] **12-hour clock only** (`AddTimeRuleDialogFragment.kt:96-164`). Use `DateFormat.is24HourFormat` or `MaterialTimePicker`.
-- [ ] **The collapsed or expanded state of the rules section is lost on recreation** (`SettingsFragment.kt:284`).
-- [ ] **The current-wallpaper card shows the URI's `lastPathSegment`,** which is an encoded document ID, not a file name.
-- [ ] **Wording.** One toast says "'Entire Folder'" but the menu item reads "Entire folder" (`AlbumDetailFragment.kt:269`). Counts are built by hand ("1 images"). Use `<plurals>` and `DateUtils.getRelativeTimeSpanString`.
+- [x] **Toasts are used for feedback.** Use Snackbars for backup, restore, import and refresh results. After a backup, add an "Open" action.
+- [x] **No loading state while a folder is imported or refreshed.**
+- [x] **12-hour clock only** (`AddTimeRuleDialogFragment.kt:96-164`). Use `DateFormat.is24HourFormat` or `MaterialTimePicker`.
+- [x] **The collapsed or expanded state of the rules section is lost on recreation** (`SettingsFragment.kt:284`).
+- [x] **The current-wallpaper card shows the URI's `lastPathSegment`,** which is an encoded document ID, not a file name.
+- [x] **Wording.** One toast says "'Entire Folder'" but the menu item reads "Entire folder" (`AlbumDetailFragment.kt:269`). Counts are built by hand ("1 images"). Use `<plurals>` and `DateUtils.getRelativeTimeSpanString`. *(Plurals and relative times done in the screens touched so far.)*
 
 ### Accessibility
 
