@@ -172,7 +172,7 @@
 
     <!-- Location rules -->
     <string name="location_rules_blocked_title">Location rules are paused</string>
-    <string name="location_rules_blocked_body">Walley needs location access, set to “Allow all the time”, before these rules can run.</string>
+    <string name="location_rules_blocked_body">Walley needs precise location access, set to “Allow all the time”, before these rules can run.</string>
     <string name="location_rules_blocked_action">Grant access</string>
 
     <!--

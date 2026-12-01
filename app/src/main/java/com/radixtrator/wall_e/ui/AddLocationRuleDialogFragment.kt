@@ -38,6 +38,7 @@ class AddLocationRuleDialogFragment : DialogFragment() {
         private const val ARG_EDITING_RULE = "editing_rule"
         private const val STATE_NAME = "state_name"
         private const val STATE_LATITUDE = "state_latitude"
+        private const val STATE_HAS_LOCATION = "state_has_location"
         private const val STATE_LONGITUDE = "state_longitude"
         private const val STATE_RADIUS = "state_radius"
         private const val STATE_ALBUM_IDS = "state_album_ids"
@@ -64,8 +65,8 @@ class AddLocationRuleDialogFragment : DialogFragment() {
                                selectedAlbumIds.isNotEmpty()
     }
 
-    private val hasLocation: Boolean
-        get() = selectedLatitude != 0.0 || selectedLongitude != 0.0
+    /** Set once a spot has been picked or loaded; (0,0) is a valid place, not "unset". */
+    private var hasLocation = false
 
     private fun showSelectedLocation(view: View?) {
         view?.findViewById<TextView>(R.id.selected_location_text_view)?.apply {
@@ -87,6 +88,7 @@ class AddLocationRuleDialogFragment : DialogFragment() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(STATE_NAME, locationNameEditText?.text?.toString().orEmpty())
+        outState.putBoolean(STATE_HAS_LOCATION, hasLocation)
         outState.putDouble(STATE_LATITUDE, selectedLatitude)
         outState.putDouble(STATE_LONGITUDE, selectedLongitude)
         outState.putFloat(STATE_RADIUS, selectedRadiusMeters)
@@ -99,6 +101,7 @@ class AddLocationRuleDialogFragment : DialogFragment() {
     private val mapActivityResultLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             val data = result.data
+            hasLocation = true
             selectedLatitude = data?.getDoubleExtra("latitude", 0.0) ?: 0.0
             selectedLongitude = data?.getDoubleExtra("longitude", 0.0) ?: 0.0
             selectedRadiusMeters = data?.getFloatExtra("radius", 100f) ?: 100f
@@ -128,6 +131,7 @@ class AddLocationRuleDialogFragment : DialogFragment() {
         // pre-populate from the rule being edited, if any.
         if (savedInstanceState != null) {
             locationNameEditText?.setText(savedInstanceState.getString(STATE_NAME, ""))
+            hasLocation = savedInstanceState.getBoolean(STATE_HAS_LOCATION, false)
             selectedLatitude = savedInstanceState.getDouble(STATE_LATITUDE, 0.0)
             selectedLongitude = savedInstanceState.getDouble(STATE_LONGITUDE, 0.0)
             selectedRadiusMeters = savedInstanceState.getFloat(STATE_RADIUS, 100f)
@@ -136,6 +140,7 @@ class AddLocationRuleDialogFragment : DialogFragment() {
             triggerSwitch.isChecked = savedInstanceState.getBoolean(STATE_TRIGGER_ON_ARRIVE, true)
         } else editingRule?.let { rule ->
             locationNameEditText?.setText(rule.locationName)
+            hasLocation = true
             selectedLatitude = rule.latitude
             selectedLongitude = rule.longitude
             selectedRadiusMeters = rule.radiusMeters
@@ -153,7 +158,13 @@ class AddLocationRuleDialogFragment : DialogFragment() {
         var albums: List<Album> = emptyList()
 
         selectLocationButton.setOnClickListener {
-            mapActivityResultLauncher.launch(Intent(context, MapActivity::class.java))
+            val mapIntent = Intent(context, MapActivity::class.java)
+            if (hasLocation) {
+                mapIntent.putExtra(MapActivity.EXTRA_LATITUDE, selectedLatitude)
+                    .putExtra(MapActivity.EXTRA_LONGITUDE, selectedLongitude)
+                    .putExtra(MapActivity.EXTRA_RADIUS, selectedRadiusMeters)
+            }
+            mapActivityResultLauncher.launch(mapIntent)
         }
 
         builder.setView(view)

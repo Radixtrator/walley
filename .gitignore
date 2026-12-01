@@ -26,3 +26,6 @@ keystore.properties
 
 # Local debug logs
 *.log
+
+# Agent worktrees
+.claude/worktrees/

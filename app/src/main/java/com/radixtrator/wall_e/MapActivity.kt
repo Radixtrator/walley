@@ -204,6 +204,16 @@ class MapActivity : AppCompatActivity() {
             )
             currentRadiusMeters = savedInstanceState.getFloat(STATE_RADIUS, DEFAULT_RADIUS)
             if (savedInstanceState.getBoolean(STATE_CHOSEN)) markChosen()
+        } else if (intent.hasExtra(EXTRA_LATITUDE) && intent.hasExtra(EXTRA_LONGITUDE)) {
+            // Editing an existing rule: start on its spot and radius.
+            val start = GeoPoint(
+                intent.getDoubleExtra(EXTRA_LATITUDE, 0.0),
+                intent.getDoubleExtra(EXTRA_LONGITUDE, 0.0)
+            )
+            setRadius(intent.getFloatExtra(EXTRA_RADIUS, DEFAULT_RADIUS).coerceIn(MIN_RADIUS, MAX_RADIUS))
+            mapView.controller.setZoom(16.0)
+            mapView.controller.setCenter(start)
+            markChosen()
         } else {
             binding.radiusInput.setText(DEFAULT_RADIUS.toInt().toString())
             showInitialView()
@@ -450,6 +460,11 @@ class MapActivity : AppCompatActivity() {
     }
 
     companion object {
+        /** Optional starting point when editing an existing rule. */
+        const val EXTRA_LATITUDE = "latitude"
+        const val EXTRA_LONGITUDE = "longitude"
+        const val EXTRA_RADIUS = "radius"
+
         private const val MIN_RADIUS = 100f
         private const val MAX_RADIUS = 50_000f
         private const val DEFAULT_RADIUS = 100f
