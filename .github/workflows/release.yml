@@ -56,7 +56,7 @@ jobs:
 
       - name: Test and build
         run: >
-          ./gradlew testReleaseUnitTest assembleRelease
+          ./gradlew testDebugUnitTest assembleRelease
           -PversionName=${{ steps.version.outputs.name }}
           -PversionCode=${{ steps.version.outputs.code }}
 
