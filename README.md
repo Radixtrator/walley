@@ -4,6 +4,7 @@ An Android live wallpaper that cycles through your own photos, and can swap albu
 based on the time of day or where you are.
 
 Every feature is free. There is no paid tier, no ads, no analytics, and no account.
+If Walley is useful to you, you can [support it on Ko-fi](https://ko-fi.com/radixtrator).
 
 [![Platform](https://img.shields.io/badge/platform-Android%207.0%2B-3DDC84)](https://developer.android.com)
 [![Language](https://img.shields.io/badge/kotlin-2.2-7F52FF)](https://kotlinlang.org)

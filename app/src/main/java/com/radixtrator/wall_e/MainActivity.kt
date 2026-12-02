@@ -93,6 +93,9 @@ class MainActivity : AppCompatActivity(),
         })
         binding.toolbar.setNavigationOnClickListener { supportFragmentManager.popBackStack() }
         updateDetailVisibility()
+
+        // Count real launches only, not rotations or other recreations.
+        if (savedInstanceState == null) DonationPrompt.onAppOpened(this)
     }
 
     private fun scheduleDetailVisibilityUpdate() {

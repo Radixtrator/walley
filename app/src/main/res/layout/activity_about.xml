@@ -241,6 +241,46 @@
 
             </LinearLayout>
 
+            <!-- Donate -->
+            <LinearLayout
+                android:id="@+id/donate_row"
+                style="@style/Widget.WallE.ListItem"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
+
+                <ImageView
+                    style="@style/Widget.WallE.ListItem.Icon"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_favorite" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/spacing_m"
+                    android:layout_marginEnd="@dimen/spacing_m"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        style="@style/Widget.WallE.ListItem.Title"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/about_donate_title" />
+
+                    <TextView
+                        style="@style/Widget.WallE.ListItem.Supporting"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/about_donate_display" />
+                </LinearLayout>
+
+                <ImageView
+                    style="@style/Widget.WallE.ListItem.Icon"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_open_in_new" />
+
+            </LinearLayout>
+
             <com.google.android.material.divider.MaterialDivider
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

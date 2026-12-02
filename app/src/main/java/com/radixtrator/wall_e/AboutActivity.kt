@@ -45,6 +45,10 @@ class AboutActivity : AppCompatActivity() {
             openUrl(getString(R.string.about_github_url))
         }
 
+        binding.donateRow.setOnClickListener {
+            DonationPrompt.openDonationPage(this)
+        }
+
         binding.viewLogsButton.setOnClickListener {
             startActivity(Intent(this, LogViewerActivity::class.java))
         }

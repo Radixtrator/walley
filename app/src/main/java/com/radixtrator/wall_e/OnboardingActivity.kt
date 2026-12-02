@@ -28,6 +28,8 @@ import com.radixtrator.wall_e.ui.openLiveWallpaperPicker
 /**
  * First-run tutorial.
  *
+ * One page carries the setup flow's single donation ask, as an opt-in button.
+ *
  * The last two pages carry the only two actions that actually matter for the app to work:
  * choosing Walley in the system live-wallpaper picker, and optionally allowing notifications.
  * Both are opt-in buttons on their own page rather than permission dialogs fired at the user
@@ -87,6 +89,13 @@ class OnboardingActivity : AppCompatActivity() {
                 R.drawable.ic_onboarding_automation,
                 getString(R.string.onboarding_automation_title),
                 getString(R.string.onboarding_automation_body)
+            ),
+            OnboardingPage(
+                R.drawable.ic_onboarding_support,
+                getString(R.string.onboarding_support_title),
+                getString(R.string.onboarding_support_body),
+                actionLabel = getString(R.string.onboarding_support_action),
+                action = { DonationPrompt.openDonationPage(this) }
             ),
             OnboardingPage(
                 R.drawable.ic_onboarding_notifications,

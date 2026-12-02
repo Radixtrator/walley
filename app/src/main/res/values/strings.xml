@@ -24,6 +24,9 @@
     <string name="onboarding_notifications_title">Stay in the loop</string>
     <string name="onboarding_notifications_body">Allow notifications so Walley can tell you when an automation rule changes your wallpaper. This is entirely optional.</string>
     <string name="onboarding_enable_notifications">Allow notifications</string>
+    <string name="onboarding_support_title">Support Walley</string>
+    <string name="onboarding_support_body">Walley is free, with no ads or tracking, and always will be. If it brightens your screen, a small tip on Ko-fi helps keep it going.</string>
+    <string name="onboarding_support_action">Donate on Ko-fi</string>
     <string name="onboarding_page_indicator">Page %1$d of %2$d</string>
     <string name="wallpaper_picker_unavailable">Open your wallpaper settings and choose Walley as a live wallpaper</string>
 
@@ -199,6 +202,14 @@
     <string name="about_source_title">Source code</string>
     <string name="about_copyright" translatable="false">© 2026 Radixtrator</string>
     <string name="about_made_with">Made with ❤️</string>
+    <string name="about_donate_title">Support Walley</string>
+    <string name="about_donate_display" translatable="false">ko-fi.com/radixtrator</string>
+    <string name="donate_url" translatable="false">https://ko-fi.com/radixtrator</string>
+    <string name="donate_dialog_title">Enjoying Walley?</string>
+    <string name="donate_dialog_message">Walley is free and has no ads. If you\'d like to support its development, a small tip on Ko-fi goes a long way.</string>
+    <string name="donate_button">Donate</string>
+    <string name="donate_not_now">Not now</string>
+    <string name="donate_dont_ask_again">Don\'t ask me again</string>
     <string name="about_view_logs">View debug logs</string>
 
     <!-- Activity titles -->
