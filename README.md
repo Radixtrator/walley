@@ -1,22 +1,53 @@
+<div align="center">
+
+<img src="docs/images/icon.png" width="112" alt="Walley icon">
+
 # Walley
 
-An Android live wallpaper that cycles through your own photos, and can swap albums automatically
-based on the time of day or where you are.
+**Your own photos as a live wallpaper that changes with the time and the place.**
 
-Every feature is free. There is no paid tier, no ads, no analytics, and no account.
-If Walley is useful to you, you can [support it on Ko-fi](https://ko-fi.com/radixtrator).
+Free and open source. No ads, no tracking, no account.
 
-[![Platform](https://img.shields.io/badge/platform-Android%207.0%2B-3DDC84)](https://developer.android.com)
-[![Language](https://img.shields.io/badge/kotlin-2.2-7F52FF)](https://kotlinlang.org)
+[![Get it on Obtainium](https://img.shields.io/badge/Obtainium-Get%20it-7C4DFF?style=for-the-badge)](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.radixtrator.wall_e%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FRadixtrator%2Fwalley%22%2C%22author%22%3A%22Radixtrator%22%2C%22name%22%3A%22Walley%22%7D)
+[![Latest release](https://img.shields.io/github/v/release/Radixtrator/walley?style=for-the-badge&label=APK)](https://github.com/Radixtrator/walley/releases/latest)
+[![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-Support-FF5E5B?style=for-the-badge&logo=kofi&logoColor=white)](https://ko-fi.com/radixtrator)
+
+[![Platform](https://img.shields.io/badge/Android-7.0%2B-3DDC84?logo=android&logoColor=white)](https://developer.android.com)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org)
 [![Licence](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
 
----
+<img src="docs/images/hero.jpg" alt="Walley screens: slideshow settings, the live wallpaper on the home screen, albums, and rules" width="100%">
+
+</div>
 
 ## Features
 
+- **Your photos as a live wallpaper**, changing anywhere from every few seconds to every few hours
+- **Shuffle that doesn't repeat** a photo until every one has been shown
+- **Double-tap the home screen** to skip to the next photo
+- **Albums**: group photos, or link a whole folder and pick up new pictures with one tap
+- **Time rules**: show different albums in the morning, at night or on weekends
+- **Location rules**: show a different album at home, at work or anywhere else you choose
+- **Lock screen blur** with adjustable strength
+- **Completely free and private**: no ads, no tracking, no account, and your photos never leave your phone
+
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/images/screenshot-settings.jpg" width="200" alt="Settings: current wallpaper, interval and shuffle"><br><sub>Slideshow settings</sub></td>
+    <td align="center"><img src="docs/images/screenshot-albums.jpg" width="200" alt="Albums list"><br><sub>Albums</sub></td>
+    <td align="center"><img src="docs/images/screenshot-album.jpg" width="200" alt="A linked folder album"><br><sub>A linked folder</sub></td>
+    <td align="center"><img src="docs/images/screenshot-rules.jpg" width="200" alt="Time and location rules"><br><sub>Time and location rules</sub></td>
+  </tr>
+</table>
+
+<details>
+<summary><b>Full feature list</b></summary>
+
 **Slideshow**
 - Set any photos as a rotating live wallpaper, at an interval from seconds to hours
-- Sequential or shuffled order — shuffle uses a deck, so nothing repeats until every image has shown
+- Sequential or shuffled order. Shuffle uses a deck, so nothing repeats until every image has shown
 - Double-tap the home screen to skip to the next image
 - Optional lock-screen blur with an adjustable strength
 
@@ -26,19 +57,18 @@ If Walley is useful to you, you can [support it on Ko-fi](https://ko-fi.com/radi
 - Linked folders can be re-scanned on demand to pick up newly added photos
 
 **Automation**
-- **Time rules** — activate a given set of albums during a time window, on chosen days
-- **Location rules** — activate albums when you arrive at or leave a place, using geofences
+- **Time rules**: activate a given set of albums during a time window, on chosen days
+- **Location rules**: activate albums when you arrive at or leave a place, using geofences
 - A priority setting decides which wins when a time rule and a location rule overlap
 
 **Other**
 - Material You dynamic colours on Android 12+
-- Backup and restore everything to a JSON file
+- Backup and restore everything to a JSON file, with optional automatic backup to a folder
 - Multi-display aware, so both screens of a foldable stay in sync
 
-## Install
+</details>
 
-[![Get it on Obtainium](https://img.shields.io/badge/Obtainium-Get%20it-7C4DFF?style=for-the-badge)](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.radixtrator.wall_e%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FRadixtrator%2Fwalley%22%2C%22author%22%3A%22Radixtrator%22%2C%22name%22%3A%22Walley%22%7D)
-[![Latest release](https://img.shields.io/github/v/release/Radixtrator/walley?style=for-the-badge)](https://github.com/Radixtrator/walley/releases/latest)
+## Install
 
 - **Obtainium (recommended):** tap the badge on your phone. Obtainium adds Walley and installs
   every new release automatically. Or add `https://github.com/Radixtrator/walley` in Obtainium by hand.
@@ -220,6 +250,11 @@ to diagnose wallpaper-engine problems that only show up hours later on a real de
 adb logcat WallE:D *:S
 ```
 
+## Support
+
+Walley is a free side project. If it brightens your screen, you can
+[buy me a coffee on Ko-fi](https://ko-fi.com/radixtrator). Starring the repo and reporting bugs help too.
+
 ## Contributing
 
 Issues and pull requests are welcome.
@@ -246,6 +281,7 @@ Run `./gradlew lintDebug testDebugUnitTest` before opening a PR.
 - [Gson](https://github.com/google/gson) — JSON serialisation
 - [Material Components for Android](https://github.com/material-components/material-components-android)
 - Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors
+- Wallpapers in the screenshots are from [GNOME Backgrounds](https://gitlab.gnome.org/GNOME/gnome-backgrounds) (CC BY-SA 3.0)
 
 ## Licence
 
