@@ -287,6 +287,9 @@ class MyWallpaperService : WallpaperService() {
         /** A recovery decode is running; see [requestRecovery]. */
         private var recoveryInFlight = false
 
+        /** When this kind of screen last got a new image; see [catchUpIfOverdue]. */
+        private fun lastSwitchKey() = "last_switch_time_${screenKind.name.lowercase()}"
+
         /** Whether this engine can still draw. */
         fun hasLiveSurface(): Boolean = isSurfaceValid
 
@@ -634,13 +637,20 @@ class MyWallpaperService : WallpaperService() {
             // Another engine on this kind of screen does the advancing; we follow it.
             if (!isTickOwner()) return
 
-            val lastSwitchAt = settingsPrefs.getLong("last_switch_time", 0L)
-            if (lastSwitchAt == 0L) return // never switched, so nothing is owed
+            // Measured per kind of screen. With one shared timestamp, a foldable's main screen
+            // advancing kept resetting it, so the cover screen never counted as overdue and
+            // stayed on the same image indefinitely (and vice versa).
+            val lastSwitchAt = settingsPrefs.getLong(lastSwitchKey(), 0L)
+            if (lastSwitchAt == 0L) {
+                // Never stamped for this screen: nothing owed on a fresh install, but after an
+                // upgrade from the shared timestamp this screen's age is unknown, so switch now.
+                if (settingsPrefs.getLong("last_switch_time", 0L) == 0L) return
+            } else {
+                val overdueBy = System.currentTimeMillis() - lastSwitchAt
+                if (overdueBy < slideshowInterval) return
+            }
 
-            val overdueBy = System.currentTimeMillis() - lastSwitchAt
-            if (overdueBy < slideshowInterval) return
-
-            AppLogger.i("Wallpaper overdue by ${overdueBy / 1000}s on becoming visible, catching up")
+            AppLogger.i("$screenKind wallpaper overdue on becoming visible, catching up")
             executeScheduledUpdate()
         }
 
@@ -739,6 +749,7 @@ class MyWallpaperService : WallpaperService() {
             settingsPrefs.edit()
                 .putString("current_wallpaper_uri", imageUri)
                 .putLong("last_switch_time", System.currentTimeMillis())
+                .putLong(lastSwitchKey(), System.currentTimeMillis())
                 .apply()
 
             // Add a small delay before drawing to ensure surface is ready
