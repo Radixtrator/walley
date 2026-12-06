@@ -34,7 +34,6 @@ import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import kotlin.random.Random
 
 class MyWallpaperService : WallpaperService() {
 
@@ -192,7 +191,17 @@ class MyWallpaperService : WallpaperService() {
                 reloadAlbums()
             }
         }
-        private var shuffledQueue = mutableListOf<String>() // For random order without repeats
+        /**
+         * Shuffle picks this engine handed back unshown (see [putBackOnQueue]), dealt again
+         * first. The shuffle itself is [ShuffleHistory], shared by every engine.
+         */
+        private var shuffledQueue = mutableListOf<String>()
+
+        /**
+         * The last shuffle pick. It may still be decoding, so not yet marked shown; the next pick
+         * avoids it (an album reload shows one photo and preloads the next in the same breath).
+         */
+        private var lastShufflePick: String? = null
         private var currentImageIndex = 0
         private var slideshowInterval = 30000L // Default 30 seconds
         private var randomOrder = false
@@ -259,9 +268,6 @@ class MyWallpaperService : WallpaperService() {
          * changed can be told apart from one that still belongs to it.
          */
         private var queueGeneration = 0
-
-        /** The last image [getNextImage] dealt, so a fresh shuffle does not open with it. */
-        private var lastDealtUri: String? = null
 
         /** An advance is decoding (or waiting for the preload); a second one must not start. */
         private var advanceInFlight = false
@@ -735,6 +741,7 @@ class MyWallpaperService : WallpaperService() {
         /** Shows a newly chosen image on this engine and tells the same kind of screen about it. */
         private fun showNewImage(uri: String, drawable: Drawable) {
             sharedCurrentImageUri = uri
+            if (randomOrder) ShuffleHistory.markShown(applicationContext, screenKind, uri, slideshowImages)
             startTransition(drawable, uri)
         }
 
@@ -976,11 +983,8 @@ class MyWallpaperService : WallpaperService() {
             discardPreload(returnToQueue = false)
             queueGeneration++
             currentImageIndex = 0
+            // The shuffle history is shared and kept on disk; only this engine's put-backs go.
             shuffledQueue.clear()
-            if (randomOrder) {
-                // Don't open the new deck with the picture that is already up.
-                shuffledQueue.addAll(dealShuffledDeck(slideshowImages, avoidFirst = currentImageUri))
-            }
         }
 
         /**
@@ -1048,6 +1052,12 @@ class MyWallpaperService : WallpaperService() {
             val uri = preloadedUri ?: return null
             preloadedDrawable = null
             preloadedUri = null
+            // Another engine on this kind of screen may have shown it since it was preloaded
+            // (the tick moves between engines); showing it again would be a repeat.
+            if (randomOrder && uri in ShuffleHistory.shown(applicationContext, screenKind)) {
+                recycleDrawable(drawable)
+                return null
+            }
             return uri to drawable
         }
 
@@ -1089,14 +1099,24 @@ class MyWallpaperService : WallpaperService() {
         }
 
         private fun getNextImage(): String {
-            val uri = if (randomOrder) {
-                // Random order: use shuffled queue
-                if (shuffledQueue.isEmpty()) {
-                    // Reshuffle when we've shown all images, without opening the new deck with
-                    // the image that closed the last one.
-                    shuffledQueue.addAll(dealShuffledDeck(slideshowImages, avoidFirst = lastDealtUri))
+            return if (randomOrder) {
+                val shown = ShuffleHistory.shown(applicationContext, screenKind)
+                val onScreen = sharedCurrentImageUri
+                    ?: settingsPrefs.getString("current_wallpaper_uri", null)
+                // A photo this engine picked and handed back comes first, unless it has been
+                // shown elsewhere in the meantime or left the slideshow.
+                while (shuffledQueue.isNotEmpty()) {
+                    val back = shuffledQueue.removeAt(0)
+                    if (back in slideshowImages && back !in shown && back != onScreen) {
+                        lastShufflePick = back
+                        return back
+                    }
                 }
-                shuffledQueue.removeAt(0)
+                val pick = pickShuffled(
+                    slideshowImages, shown, onScreen, exclude = setOfNotNull(lastShufflePick)
+                ) ?: slideshowImages.first()
+                lastShufflePick = pick
+                pick
             } else {
                 // Sequential order: serve the current slot, then step on. Advancing first would
                 // skip index 0, so a reset queue would never show its own first image.
@@ -1105,8 +1125,6 @@ class MyWallpaperService : WallpaperService() {
                 currentImageIndex = (currentImageIndex + 1) % slideshowImages.size
                 next
             }
-            lastDealtUri = uri
-            return uri
         }
 
         override fun onSurfaceChanged(
@@ -1296,7 +1314,9 @@ class MyWallpaperService : WallpaperService() {
             // Albums set for this screen (or both). If none are, show every active album
             // rather than leaving this screen without a wallpaper.
             val forThisScreen = active.filter { it.screen.matches(screenKind) }
-            (forThisScreen.ifEmpty { active }).forEach { slideshowImages.addAll(it.imageUris) }
+            // A photo in two albums is still one photo: listed twice, the shuffle showed it twice
+            // as often as the rest.
+            slideshowImages.addAll((forThisScreen.ifEmpty { active }).flatMap { it.imageUris }.distinct())
             
             // Don't shuffle here - the shuffle deck is rebuilt by resetQueue, which callers run
             // when the image set has genuinely changed.
@@ -1808,26 +1828,4 @@ class MyWallpaperService : WallpaperService() {
             super.onDestroy()
         }
     }
-}
-
-/**
- * A freshly shuffled copy of [images] that does not start with [avoidFirst] (when there is
- * anything else to start with), so a new deck never repeats the picture that is already up.
- */
-internal fun dealShuffledDeck(
-    images: List<String>,
-    avoidFirst: String?,
-    random: Random = Random.Default
-): MutableList<String> {
-    val deck = images.shuffled(random).toMutableList()
-    if (avoidFirst != null && deck.size > 1 && deck[0] == avoidFirst) {
-        // Any other picture would do; picking one at random keeps the deck uniform-ish.
-        val candidates = deck.indices.filter { deck[it] != avoidFirst }
-        if (candidates.isNotEmpty()) {
-            val target = candidates[random.nextInt(candidates.size)]
-            deck[0] = deck[target]
-            deck[target] = avoidFirst
-        }
-    }
-    return deck
 }
