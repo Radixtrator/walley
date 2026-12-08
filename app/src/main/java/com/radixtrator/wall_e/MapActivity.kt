@@ -5,6 +5,8 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
 import android.location.Geocoder
+import android.location.Location
+import android.location.LocationManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -18,10 +20,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-import com.google.android.gms.location.FusedLocationProviderClient
-import com.google.android.gms.location.LocationServices
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.radixtrator.wall_e.databinding.ActivityMapBinding
 import com.radixtrator.wall_e.permissions.PermissionsManager
@@ -52,7 +54,7 @@ class MapActivity : AppCompatActivity() {
 
     private lateinit var mapView: MapView
     private lateinit var binding: ActivityMapBinding
-    private lateinit var fusedLocationClient: FusedLocationProviderClient
+    private var locationManager: LocationManager? = null
     private lateinit var myLocationOverlay: MyLocationNewOverlay
     private var radiusCircle: Polygon? = null
     private var currentRadiusMeters: Float = DEFAULT_RADIUS
@@ -118,7 +120,7 @@ class MapActivity : AppCompatActivity() {
         mapView.setTileSource(TileSourceFactory.MAPNIK)
         mapView.setMultiTouchControls(true)
 
-        fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
+        locationManager = getSystemService(LOCATION_SERVICE) as? LocationManager
 
         // "My location" dot. Turned on in onResume (only with permission) and off in onPause,
         // so GPS is never kept running while the picker is in the background.
@@ -425,20 +427,54 @@ class MapActivity : AppCompatActivity() {
         if (hasLocationAccess()) myLocationOverlay.enableMyLocation()
     }
 
-    /** Centres the map on the last known position, if there is one. Never prompts. */
+    /**
+     * Centres the map on the phone's position. Never prompts.
+     *
+     * Uses the freshest last-known fix from any provider; with none (a phone that has not
+     * located itself lately), asks once for a current one.
+     */
     @SuppressLint("MissingPermission")
     private fun goToMyLocation(showUnavailable: Boolean = true) {
         if (!hasLocationAccess()) return
-        fusedLocationClient.lastLocation.addOnSuccessListener { location ->
-            if (isFinishing || isDestroyed) return@addOnSuccessListener
-            if (location != null) {
-                mapView.controller.setZoom(15.0)
-                mapView.controller.setCenter(GeoPoint(location.latitude, location.longitude))
-                markChosen()
-            } else if (showUnavailable) {
-                Toast.makeText(this, R.string.map_location_unavailable, Toast.LENGTH_LONG).show()
-            }
+        val lm = locationManager ?: return
+        val lastKnown = try {
+            lm.getProviders(true)
+                .mapNotNull { lm.getLastKnownLocation(it) }
+                .maxByOrNull { it.time }
+        } catch (e: SecurityException) {
+            null
         }
+        if (lastKnown != null) {
+            centreOn(lastKnown)
+            return
+        }
+
+        // "fused" is LocationManager.FUSED_PROVIDER, named only from API 31 but present earlier
+        // on many phones.
+        val enabled = lm.getProviders(true)
+        val provider = listOf("fused", LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
+            .firstOrNull { it in enabled }
+        if (provider == null) {
+            if (showUnavailable) showLocationUnavailable()
+            return
+        }
+        LocationManagerCompat.getCurrentLocation(
+            lm, provider, null as android.os.CancellationSignal?, ContextCompat.getMainExecutor(this)
+        ) { location: Location? ->
+            if (isFinishing || isDestroyed) return@getCurrentLocation
+            if (location != null) centreOn(location)
+            else if (showUnavailable) showLocationUnavailable()
+        }
+    }
+
+    private fun centreOn(location: Location) {
+        mapView.controller.setZoom(15.0)
+        mapView.controller.setCenter(GeoPoint(location.latitude, location.longitude))
+        markChosen()
+    }
+
+    private fun showLocationUnavailable() {
+        Toast.makeText(this, R.string.map_location_unavailable, Toast.LENGTH_LONG).show()
     }
 
     override fun onResume() {

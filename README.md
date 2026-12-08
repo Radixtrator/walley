@@ -129,14 +129,16 @@ succeeds and produces an unsigned APK.
 ```bash
 keytool -genkeypair -v -keystore walley-release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias walley
 cp keystore.properties.example keystore.properties   # then fill it in
-./gradlew assembleRelease -PversionName=1.2.3 -PversionCode=10203
+./gradlew assembleRelease
 ```
 
 ### Releases (GitHub Actions)
 
 `.github/workflows/ci.yml` runs tests, lint and a debug build on every push to `main` and every
 pull request. `.github/workflows/release.yml` publishes a signed APK whenever a `vX.Y.Z` tag is
-pushed. The version name comes from the tag and the version code is `X*10000 + Y*100 + Z`.
+pushed, after checking that the tag matches `versionName` and `versionCode` in
+`app/build.gradle.kts` (version code `X*10000 + Y*100 + Z`). F-Droid builds from source and reads the
+version from that file too, so it has to be bumped there before tagging.
 
 One-time setup: add these repository secrets (Settings → Secrets and variables → Actions):
 
@@ -150,7 +152,8 @@ One-time setup: add these repository secrets (Settings → Secrets and variables
 Keep the `.jks` file and its passwords somewhere safe. If they're lost, existing installs can't be
 updated and everyone has to uninstall and reinstall.
 
-To publish a release:
+To publish a release, bump `versionName` / `versionCode` in `app/build.gradle.kts`, add
+`fastlane/metadata/android/en-US/changelogs/<versionCode>.txt`, commit, then:
 
 ```bash
 git tag v1.2.3

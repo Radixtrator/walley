@@ -24,10 +24,11 @@ android {
         applicationId = "com.radixtrator.wall_e"
         minSdk = 24
         targetSdk = 36
-        // Release CI passes these from the git tag (v1.2.3 → versionName 1.2.3, versionCode 10203),
-        // so Obtainium sees the same version in the APK as on the GitHub release.
-        versionCode = (findProperty("versionCode") as String?)?.toInt() ?: 1
-        versionName = (findProperty("versionName") as String?) ?: "1.0.0"
+        // Bump both before tagging a release: versionName X.Y.Z, versionCode X*10000 + Y*100 + Z.
+        // They live here rather than coming from the tag because F-Droid builds from source and
+        // reads them from this file; release CI refuses a tag that does not match.
+        versionCode = 10205
+        versionName = "1.2.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -60,6 +61,12 @@ android {
             }
         }
     }
+    // AGP otherwise embeds an encrypted dependency list readable only by Google Play. F-Droid
+    // rejects APKs carrying that blob, and it breaks reproducible builds.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -85,7 +92,6 @@ dependencies {
     implementation(libs.androidx.fragment.ktx)
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.osmdroid)
-    implementation(libs.play.services.location)
     implementation(libs.gson)
     implementation(libs.androidx.exifinterface)
     implementation(libs.glide)

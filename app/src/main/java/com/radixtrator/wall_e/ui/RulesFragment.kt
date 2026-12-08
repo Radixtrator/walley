@@ -224,8 +224,8 @@ class RulesFragment : Fragment(),
             // Only changed geofences are touched, so this is safe to run on every resume.
             setupGeofences()
         } else {
-            // Play services drops geofences without (precise, background) location access;
-            // make sure they are all added again once access is back.
+            // Alerts cannot fire without (precise, background) location access; make sure they
+            // are all added again once access is back.
             GeofenceManager.forgetRegistered(requireContext())
             if (userInitiated) locationPermissionFlow.request()
             // Otherwise stay silent; the banner explains what is missing.

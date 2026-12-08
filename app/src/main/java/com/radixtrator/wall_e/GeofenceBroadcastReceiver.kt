@@ -3,70 +3,50 @@ package com.radixtrator.wall_e
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.location.LocationManager
 import android.util.Log
-import com.google.android.gms.location.Geofence
-import com.google.android.gms.location.GeofenceStatusCodes
-import com.google.android.gms.location.GeofencingEvent
 import com.radixtrator.wall_e.data.AppStore
 import com.radixtrator.wall_e.data.LocationRule
 
+/** Receives the system's proximity alerts registered by [GeofenceManager], one per rule. */
 class GeofenceBroadcastReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        val geofencingEvent = GeofencingEvent.fromIntent(intent) ?: return
+        // Anything else (e.g. a Play services geofence left over from an older version) lacks
+        // the entering flag and the rule id, and is ignored.
+        if (intent.action != ACTION_PROXIMITY ||
+            !intent.hasExtra(LocationManager.KEY_PROXIMITY_ENTERING)
+        ) return
+        val ruleId = intent.data?.lastPathSegment?.toLongOrNull() ?: return
+        val entering = intent.getBooleanExtra(LocationManager.KEY_PROXIMITY_ENTERING, false)
+        Log.d(TAG, "Proximity alert: rule $ruleId, entering=$entering")
 
-        if (geofencingEvent.hasError()) {
-            val errorMessage = GeofenceStatusCodes.getStatusCodeString(geofencingEvent.errorCode)
-            Log.e(TAG, "Geofence error: $errorMessage")
-            if (geofencingEvent.errorCode == GeofenceStatusCodes.GEOFENCE_NOT_AVAILABLE) {
-                // Location was switched off: Play services has dropped every geofence.
-                GeofenceManager.onGeofencesLost(context)
-            }
+        val rule = AppStore.loadLocationRules(context).find { it.id == ruleId } ?: return
+        if (!rule.isEnabled) {
+            Log.d(TAG, "Rule '${rule.locationName}' is disabled, skipping")
             return
         }
 
-        val geofenceTransition = geofencingEvent.geofenceTransition
-        val triggeringGeofences = geofencingEvent.triggeringGeofences ?: return
+        // An arrive-rule fires on entering and ends on leaving; a leave-rule is the other way.
+        val fires = entering == rule.triggerOnArrive
+        val activeId = RulePriorityManager.getActiveLocationRuleId(context)
 
-        Log.d(TAG, "Geofence transition: $geofenceTransition for ${triggeringGeofences.size} geofences")
-
-        val rules = AppStore.loadLocationRules(context)
-        var clearedActiveRule = false
-
-        triggeringGeofences.forEach { geofence ->
-            val ruleId = geofence.requestId.toLongOrNull() ?: return@forEach
-            val rule = rules.find { it.id == ruleId } ?: return@forEach
-
-            if (!rule.isEnabled) {
-                Log.d(TAG, "Rule '${rule.locationName}' is disabled, skipping")
-                return@forEach
+        if (fires) {
+            // Re-adding an alert (after a reboot, say) reports "entering" again for wherever the
+            // phone already is; a rule already in effect is left alone rather than re-applied.
+            if (activeId == rule.id) {
+                Log.d(TAG, "Rule '${rule.locationName}' already in effect")
+                return
             }
-
-            // An arrive-rule fires on ENTER and ends on EXIT; a leave-rule is the other way round.
-            val fires = when (geofenceTransition) {
-                Geofence.GEOFENCE_TRANSITION_ENTER -> rule.triggerOnArrive
-                Geofence.GEOFENCE_TRANSITION_EXIT -> !rule.triggerOnArrive
-                else -> false
+            fire(context, rule)
+        } else if (activeId == rule.id) {
+            RulePriorityManager.clearActiveLocationRule(context)
+            Log.d(TAG, "Rule '${rule.locationName}' no longer in effect")
+            // With the location rule over, a time rule whose window is open may take over now
+            // rather than at the next periodic check.
+            if (AppStore.loadTimeRules(context).any { it.isEnabled }) {
+                TimeRuleScheduler.triggerImmediateCheck(context)
             }
-            val ends = when (geofenceTransition) {
-                Geofence.GEOFENCE_TRANSITION_ENTER -> !rule.triggerOnArrive
-                Geofence.GEOFENCE_TRANSITION_EXIT -> rule.triggerOnArrive
-                else -> false
-            }
-
-            if (fires) {
-                fire(context, rule)
-            } else if (ends && RulePriorityManager.getActiveLocationRuleId(context) == rule.id) {
-                RulePriorityManager.clearActiveLocationRule(context)
-                clearedActiveRule = true
-                Log.d(TAG, "Rule '${rule.locationName}' no longer in effect")
-            }
-        }
-
-        // With the location rule over, a time rule whose window is open may take over now
-        // rather than at the next periodic check.
-        if (clearedActiveRule && AppStore.loadTimeRules(context).any { it.isEnabled }) {
-            TimeRuleScheduler.triggerImmediateCheck(context)
         }
     }
 
@@ -108,5 +88,6 @@ class GeofenceBroadcastReceiver : BroadcastReceiver() {
 
     companion object {
         private const val TAG = "GeofenceReceiver"
+        const val ACTION_PROXIMITY = "com.radixtrator.wall_e.LOCATION_RULE_PROXIMITY"
     }
 }

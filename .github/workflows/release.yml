@@ -31,6 +31,13 @@ jobs:
             echo "::error::Tag must look like v1.2.3 (got $GITHUB_REF_NAME)"; exit 1
           fi
           code=$(( BASH_REMATCH[1] * 10000 + BASH_REMATCH[2] * 100 + BASH_REMATCH[3] ))
+          # The version lives in app/build.gradle.kts (F-Droid reads it there); make sure it was
+          # bumped to match the tag before publishing anything.
+          file_name=$(sed -nE 's/^\s*versionName = "([^"]+)".*/\1/p' app/build.gradle.kts)
+          file_code=$(sed -nE 's/^\s*versionCode = ([0-9]+).*/\1/p' app/build.gradle.kts)
+          if [ "$file_name" != "$name" ] || [ "$file_code" != "$code" ]; then
+            echo "::error::app/build.gradle.kts has versionName $file_name / versionCode $file_code; tag $GITHUB_REF_NAME needs $name / $code"; exit 1
+          fi
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "code=$code" >> "$GITHUB_OUTPUT"
 
@@ -55,10 +62,7 @@ jobs:
           } > keystore.properties
 
       - name: Test and build
-        run: >
-          ./gradlew testDebugUnitTest assembleRelease
-          -PversionName=${{ steps.version.outputs.name }}
-          -PversionCode=${{ steps.version.outputs.code }}
+        run: ./gradlew testDebugUnitTest assembleRelease
 
       - name: Rename APK
         run: |

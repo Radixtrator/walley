@@ -67,14 +67,14 @@ object PermissionsManager {
         ContextCompat.checkSelfPermission(context, manifestPermission) ==
             PackageManager.PERMISSION_GRANTED
 
-    /** True once precise location has been granted, which the geofencing API requires. */
+    /** True once precise location has been granted, which location rules need. */
     fun hasFineLocation(context: Context): Boolean =
         isGranted(context, Manifest.permission.ACCESS_FINE_LOCATION)
 
     /**
-     * Everything geofencing needs: *precise* foreground location (Play services refuses to add
-     * geofences with only "Approximate" access), plus background location on Android 10+ where
-     * it became a separate grant.
+     * Everything location rules need: *precise* foreground location ("Approximate" is blurred
+     * by a few kilometres, far coarser than a rule's radius), plus background location on
+     * Android 10+ where it became a separate grant.
      */
     fun canRunLocationRules(context: Context): Boolean =
         hasFineLocation(context) &&

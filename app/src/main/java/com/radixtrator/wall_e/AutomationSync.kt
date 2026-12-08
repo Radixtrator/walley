@@ -19,7 +19,7 @@ object AutomationSync {
             PermissionsManager.canRunLocationRules(context) ->
                 GeofenceManager(context).setupGeofences(locationRules)
             // Otherwise the Rules tab shows a banner explaining what permission is missing.
-            // Play services drops geofences without permission; re-add them all once it's back.
+            // Alerts cannot fire without permission; re-add them all once it's back.
             else -> GeofenceManager.forgetRegistered(context)
         }
 

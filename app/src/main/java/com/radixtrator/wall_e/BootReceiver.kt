@@ -10,11 +10,11 @@ import com.radixtrator.wall_e.data.UriGrants
 
 /**
  * Re-arms everything the system forgets:
- * - after a reboot (alarms and geofences are gone),
- * - after an app update (MY_PACKAGE_REPLACED),
- * - when location is switched back on (PROVIDERS_CHANGED / MODE_CHANGED; Play services drops
- *   all geofences while location is off). Android 8+ does not deliver these two to manifest
- *   receivers, so [GeofenceManager.onGeofencesLost] also schedules a periodic retry.
+ * - after a reboot (alarms and proximity alerts are gone),
+ * - after an app update (MY_PACKAGE_REPLACED; the alerts go with the old version),
+ * - when location is switched back on (PROVIDERS_CHANGED / MODE_CHANGED), to add any alert
+ *   that failed while it was off. Android 8+ rarely delivers these two to manifest receivers;
+ *   the Rules tab and [AutomationSync] catch up then.
  */
 class BootReceiver : BroadcastReceiver() {
 
@@ -44,16 +44,11 @@ class BootReceiver : BroadcastReceiver() {
             return
         }
 
-        // Registering geofences is asynchronous; keep the receiver alive until Play services
-        // has answered, or the process may be killed half-way.
-        Log.d(TAG, "Re-registering geofences (${rules.count { it.isEnabled }} enabled rules)")
-        val pending = goAsync()
+        Log.d(TAG, "Re-registering proximity alerts (${rules.count { it.isEnabled }} enabled rules)")
         try {
-            GeofenceManager(context).setupGeofences(rules, forceReRegister = true)
-                .addOnCompleteListener { pending.finish() }
+            GeofenceManager(context).setupGeofences(rules, forceReRegister = isStartup)
         } catch (e: Exception) {
-            Log.e(TAG, "Could not re-register geofences", e)
-            pending.finish()
+            Log.e(TAG, "Could not re-register proximity alerts", e)
         }
     }
 

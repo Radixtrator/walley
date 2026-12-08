@@ -1,0 +1,32 @@
+<p>Walley turns your own photos into a live wallpaper that changes on a schedule, at certain times of day, or depending on where you are.</p>
+
+<p><b>Slideshow</b></p>
+<ul>
+<li>Any photos as a rotating live wallpaper, changing every few seconds to every few hours</li>
+<li>In order or shuffled. Shuffle shows every photo once before any repeats</li>
+<li>Double-tap the home screen to skip to the next photo</li>
+<li>Optional lock-screen blur with adjustable strength</li>
+</ul>
+
+<p><b>Albums</b></p>
+<ul>
+<li>Group photos into albums and choose which ones play</li>
+<li>Add single photos, a selection, or link a whole folder and pick up new pictures with one tap</li>
+</ul>
+
+<p><b>Rules</b></p>
+<ul>
+<li>Time rules: show different albums in the morning, at night or on weekends</li>
+<li>Location rules: show a different album at home, at work or anywhere you choose</li>
+<li>Choose which wins when a time rule and a location rule overlap</li>
+</ul>
+
+<p><b>Also</b></p>
+<ul>
+<li>Foldable aware: the cover and main screens can each have their own albums</li>
+<li>Material You colours on Android 12+</li>
+<li>Back up and restore everything to a file, with optional automatic backup</li>
+</ul>
+
+<p><b>Private by design</b></p>
+<p>No ads, no tracking, no account, no backend. Your photos never leave the phone: Walley only reads the files and folders you pick. Location is optional and only used on the device for location rules. The only network access is loading OpenStreetMap tiles and place search while the location picker is open.</p>

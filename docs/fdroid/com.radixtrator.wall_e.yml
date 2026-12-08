@@ -1,0 +1,29 @@
+# Recipe for F-Droid's fdroiddata repository (https://gitlab.com/fdroid/fdroiddata).
+# Not used by this repo's build: copy it to metadata/com.radixtrator.wall_e.yml in a fork of
+# fdroiddata and open a merge request. Store text, icon and screenshots come from fastlane/.
+Categories:
+  - Theming
+License: MIT
+AuthorName: Radixtrator
+SourceCode: https://github.com/Radixtrator/walley
+IssueTracker: https://github.com/Radixtrator/walley/issues
+Changelog: https://github.com/Radixtrator/walley/releases
+Donate: https://ko-fi.com/radixtrator
+
+AutoName: Walley
+
+RepoType: git
+Repo: https://github.com/Radixtrator/walley.git
+
+Builds:
+  - versionName: 1.2.5
+    versionCode: 10205
+    commit: v1.2.5
+    subdir: app
+    gradle:
+      - yes
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags
+CurrentVersion: 1.2.5
+CurrentVersionCode: 10205

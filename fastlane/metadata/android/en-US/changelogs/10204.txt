@@ -1,0 +1,2 @@
+• Shuffle shows every photo once before repeating, even when the wallpaper restarts
+• The Settings preview shows the wallpaper of the screen you are on

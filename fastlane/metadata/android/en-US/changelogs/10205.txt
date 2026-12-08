@@ -1,0 +1,2 @@
+• Location rules no longer need Google Play services: they use Android's own location alerts, so they also work on phones without Google
+• "My location" in the place picker works without Google Play services too
