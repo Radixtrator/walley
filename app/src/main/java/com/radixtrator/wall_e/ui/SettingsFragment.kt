@@ -27,8 +27,11 @@ import com.radixtrator.wall_e.AboutActivity
 import com.radixtrator.wall_e.AutoBackup
 import com.radixtrator.wall_e.BackupManager
 import com.radixtrator.wall_e.LogViewerActivity
+import com.radixtrator.wall_e.MyWallpaperService
 import com.radixtrator.wall_e.OnboardingActivity
 import com.radixtrator.wall_e.R
+import com.radixtrator.wall_e.ScreenDetector
+import com.radixtrator.wall_e.data.ScreenKind
 import com.radixtrator.wall_e.databinding.FragmentSettingsBinding
 
 class SettingsFragment : Fragment() {
@@ -326,8 +329,14 @@ class SettingsFragment : Fragment() {
 
     // ---- Current wallpaper card -------------------------------------------------------------
 
+    /** The kind of screen this tab is on, so the card shows that screen's wallpaper. */
+    private fun currentScreenKind(): ScreenKind = ScreenDetector.currentKind(requireActivity())
+
     private fun setupCurrentWallpaperBanner() {
-        val currentWallpaperUri = settingsPrefs.getString("current_wallpaper_uri", null)
+        // Falls back to the last switch on any screen, for data from before the per-screen key.
+        val currentWallpaperUri =
+            settingsPrefs.getString(MyWallpaperService.currentUriKey(currentScreenKind()), null)
+                ?: settingsPrefs.getString("current_wallpaper_uri", null)
 
         if (currentWallpaperUri == null) {
             Glide.with(this).clear(binding.currentWallpaperThumbnail)
@@ -377,7 +386,8 @@ class SettingsFragment : Fragment() {
     }
 
     private fun updateLastSwitchTime() {
-        val lastSwitchTime = settingsPrefs.getLong("last_switch_time", 0)
+        val lastSwitchTime = settingsPrefs.getLong(MyWallpaperService.lastSwitchKey(currentScreenKind()), 0L)
+            .takeIf { it > 0L } ?: settingsPrefs.getLong("last_switch_time", 0L)
         binding.lastSwitchTime.text = if (lastSwitchTime > 0) {
             val ago = DateUtils.getRelativeTimeSpanString(
                 lastSwitchTime, System.currentTimeMillis(), DateUtils.SECOND_IN_MILLIS

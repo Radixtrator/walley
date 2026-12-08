@@ -1,5 +1,6 @@
 package com.radixtrator.wall_e
 
+import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -52,7 +53,30 @@ object ScreenDetector {
             }
         }
 
-        return if (largest > 0f && area < largest * COVER_RATIO) ScreenKind.COVER else ScreenKind.MAIN
+        return kindFor(area, largest)
+    }
+
+    private fun kindFor(area: Float, largest: Float): ScreenKind =
+        if (largest > 0f && area < largest * COVER_RATIO) ScreenKind.COVER else ScreenKind.MAIN
+
+    /**
+     * Which kind of screen [activity] is showing on right now, for UI that should match it.
+     *
+     * Only reads the sizes the wallpaper engines learned; an app window must not teach them,
+     * since it can be smaller than the screen. Measured from the largest window the display
+     * allows, so split-screen on the main screen still counts as the main screen.
+     */
+    fun currentKind(activity: Activity): ScreenKind {
+        val density = activity.resources.displayMetrics.density
+        val (widthPx, heightPx) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = activity.windowManager.maximumWindowMetrics.bounds
+            bounds.width() to bounds.height()
+        } else {
+            val metrics = activity.resources.displayMetrics
+            metrics.widthPixels to metrics.heightPixels
+        }
+        if (widthPx <= 0 || heightPx <= 0 || density <= 0f) return ScreenKind.MAIN
+        return kindFor(areaDp(widthPx, heightPx, density), prefs(activity).getFloat(KEY_LARGEST_AREA, 0f))
     }
 
     /**

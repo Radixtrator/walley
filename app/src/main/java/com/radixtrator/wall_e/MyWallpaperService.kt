@@ -34,7 +34,6 @@ import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import kotlin.random.Random
 
 class MyWallpaperService : WallpaperService() {
 
@@ -114,6 +113,16 @@ class MyWallpaperService : WallpaperService() {
          * Helper to notify the WallpaperService that albums have changed.
          * Call this from TimeRuleWorker, LocationRuleService, GeofenceBroadcastReceiver, etc.
          */
+        /**
+         * Prefs key for the image last shown on [kind] screens. The unsuffixed
+         * `current_wallpaper_uri` is whichever screen switched last; a foldable's two screens
+         * can show different albums, so the Settings preview reads the one it is on.
+         */
+        fun currentUriKey(kind: ScreenKind) = "current_wallpaper_uri_${kind.name.lowercase()}"
+
+        /** Prefs key for when [kind] screens last got a new image; see `catchUpIfOverdue`. */
+        fun lastSwitchKey(kind: ScreenKind) = "last_switch_time_${kind.name.lowercase()}"
+
         fun notifyAlbumsChanged(context: Context) {
             val intent = Intent(ACTION_ALBUMS_CHANGED).apply {
                 setPackage(context.packageName)
@@ -204,8 +213,9 @@ class MyWallpaperService : WallpaperService() {
                 reloadAlbums()
             }
         }
-        private var shuffledQueue = mutableListOf<String>() // For random order without repeats
-        private var currentImageIndex = 0
+        /** The play order for this kind of screen, shared with its other engines. */
+        private val queue: SlideshowQueue
+            get() = SlideshowQueue.forScreen(this@MyWallpaperService, screenKind)
         private var slideshowInterval = 30000L // Default 30 seconds
         private var randomOrder = false
         private var isVisible = true
@@ -272,9 +282,6 @@ class MyWallpaperService : WallpaperService() {
          */
         private var queueGeneration = 0
 
-        /** The last image [getNextImage] dealt, so a fresh shuffle does not open with it. */
-        private var lastDealtUri: String? = null
-
         /** An advance is decoding (or waiting for the preload); a second one must not start. */
         private var advanceInFlight = false
 
@@ -300,7 +307,7 @@ class MyWallpaperService : WallpaperService() {
         private var recoveryInFlight = false
 
         /** When this kind of screen last got a new image; see [catchUpIfOverdue]. */
-        private fun lastSwitchKey() = "last_switch_time_${screenKind.name.lowercase()}"
+        private fun lastSwitchKey() = lastSwitchKey(screenKind)
 
         /** Whether this engine can still draw. */
         fun hasLiveSurface(): Boolean = isSurfaceValid
@@ -427,8 +434,10 @@ class MyWallpaperService : WallpaperService() {
                 }
                 "random_order" -> {
                     loadSettings()
-                    // Reset shuffled queue when random order changes
-                    resetQueue()
+                    // The next image was picked for the old order; pick again.
+                    queue.repick()
+                    discardPreload()
+                    preloadNextImage()
                 }
                 "double_tap_enabled" -> {
                     loadSettings()
@@ -550,30 +559,35 @@ class MyWallpaperService : WallpaperService() {
          *
          * Usually the next image is already decoded and waiting (see [preloadNextImage]), which
          * makes this a pointer swap. If that preload is still decoding, it *is* the image due
-         * next, so we wait for it rather than take the one after it off the queue — doing that
-         * used to show n+1 before n.
+         * next, so we wait for it rather than decode it a second time.
          */
         private fun advanceSlideshow() {
             if (slideshowImages.isEmpty() || advanceInFlight) return
+            val next = queue.peek(randomOrder) ?: return
 
-            takePreloaded()?.let { (uri, drawable) ->
-                onAdvanced(uri, drawable)
-                return
+            if (preloadedUri == next) {
+                takePreloaded()?.let { (uri, drawable) ->
+                    queue.markShown(uri)
+                    onAdvanced(uri, drawable)
+                    return
+                }
             }
 
-            if (preloadInFlightUri != null) {
+            if (preloadInFlightUri == next) {
                 advanceInFlight = true
                 advanceWhenPreloadLands = true
                 return
             }
 
+            // Whatever was preloaded is no longer the image due next (the albums changed).
+            discardPreload(resumeAdvance = false)
             tryAdvance(minOf(MAX_ADVANCE_ATTEMPTS, slideshowImages.size))
         }
 
-        /** Takes the next image off the queue and decodes it in the background. */
+        /** Decodes the image due next in the background and shows it. */
         private fun tryAdvance(attemptsLeft: Int) {
+            val uri = queue.peek(randomOrder) ?: return
             advanceInFlight = true
-            val uri = getNextImage()
             val generation = queueGeneration
             decodeAsync(listOf(uri)) { _, drawable ->
                 if (generation != queueGeneration) {
@@ -584,6 +598,8 @@ class MyWallpaperService : WallpaperService() {
                     startVisibleTicker()
                     return@decodeAsync
                 }
+                // Shown, or unreadable and passed over: either way this round is done with it.
+                queue.markShown(uri)
                 when {
                     drawable != null -> {
                         advanceInFlight = false
@@ -680,7 +696,7 @@ class MyWallpaperService : WallpaperService() {
          */
         fun reloadAlbums() {
             val previousImages = slideshowImages.toList()
-            loadSlideshowImages()
+            val queueChanged = loadSlideshowImages()
 
             // Reset recovery cooldown and failure backoff since album data changed
             recoveryFailCount = 0
@@ -702,11 +718,25 @@ class MyWallpaperService : WallpaperService() {
             }
 
             AppLogger.i("Albums reloaded: ${slideshowImages.size} images in new slideshow")
-            resetQueue()
+            // Anything preloaded or decoding may be from the set we just left.
+            discardPreload(resumeAdvance = false)
+            queueGeneration++
+
+            // Every engine on this screen lands here for the same change; the first one moved
+            // the shared queue on, and the rest follow its image by sync.
+            val current = currentImageUri
+            if (!queueChanged || (current != null && queue.contains(current))) {
+                // Still showing a picture from the set (an album was edited, say): keep it and
+                // its countdown, and just line up the next one from the new set.
+                startVisibleTicker()
+                preloadNextImage()
+                return
+            }
 
             // Show the first image of the new album set once it is decoded; the old image stays
             // on screen until then.
-            val firstImageUri = getNextImage()
+            val firstImageUri = queue.peek(randomOrder) ?: return
+            queue.markShown(firstImageUri)
             showImageAsync(
                 firstImageUri,
                 onFailure = { AppLogger.e("Failed to load first image of the new album set") },
@@ -763,6 +793,7 @@ class MyWallpaperService : WallpaperService() {
             // wallpaper became visible.
             settingsPrefs.edit()
                 .putString("current_wallpaper_uri", imageUri)
+                .putString(currentUriKey(screenKind), imageUri)
                 .putLong("last_switch_time", System.currentTimeMillis())
                 .putLong(lastSwitchKey(), System.currentTimeMillis())
                 .apply()
@@ -827,7 +858,10 @@ class MyWallpaperService : WallpaperService() {
                 onSuccess = { drawable ->
                     installDrawable(uri, drawable)
                     // Also persist to preferences for recovery on service restart
-                    settingsPrefs.edit().putString("current_wallpaper_uri", uri).apply()
+                    settingsPrefs.edit()
+                        .putString("current_wallpaper_uri", uri)
+                        .putString(currentUriKey(screenKind), uri)
+                        .apply()
                     if (isVisible) drawFrame()
                 }
             )
@@ -911,7 +945,10 @@ class MyWallpaperService : WallpaperService() {
                 (now - lastRecoveryAttemptTime) < recoveryCooldownMs) return
             lastRecoveryAttemptTime = now
 
-            val savedUri = settingsPrefs.getString("current_wallpaper_uri", null)
+            // This screen's own image first: the unsuffixed key may be the other screen's,
+            // from an album this one does not show.
+            val savedUri = settingsPrefs.getString(currentUriKey(screenKind), null)
+                ?: settingsPrefs.getString("current_wallpaper_uri", null)
             val sharedUri = sharedCurrentImageUri
             val firstUri = slideshowImages.firstOrNull()
             val candidates = listOfNotNull(savedUri, sharedUri, firstUri).distinct()
@@ -942,7 +979,10 @@ class MyWallpaperService : WallpaperService() {
                 if (uri != savedUri && uri != sharedUri) {
                     // Fell back to the first slideshow image: make it the current one.
                     sharedCurrentImageUri = uri
-                    settingsPrefs.edit().putString("current_wallpaper_uri", uri).apply()
+                    settingsPrefs.edit()
+                        .putString("current_wallpaper_uri", uri)
+                        .putString(currentUriKey(screenKind), uri)
+                        .apply()
                 }
                 AppLogger.i("Recovered drawable successfully")
                 drawFrame()
@@ -980,25 +1020,6 @@ class MyWallpaperService : WallpaperService() {
         }
 
         /**
-         * Puts the queue back to the top of [slideshowImages].
-         *
-         * Call this whenever the image set itself changes, so the first image the user sees
-         * afterwards actually comes from the new set.
-         */
-        private fun resetQueue() {
-            // Anything already decoded came from the queue we are about to throw away, and
-            // anything still decoding must not install itself once it finishes.
-            discardPreload(returnToQueue = false)
-            queueGeneration++
-            currentImageIndex = 0
-            shuffledQueue.clear()
-            if (randomOrder) {
-                // Don't open the new deck with the picture that is already up.
-                shuffledQueue.addAll(dealShuffledDeck(slideshowImages, avoidFirst = currentImageUri))
-            }
-        }
-
-        /**
          * Decodes the image due next, so that showing it costs a pointer swap and not a disk read.
          *
          * Decoding is only expensive at the moment it happens to be needed: the wallpaper coming
@@ -1006,27 +1027,27 @@ class MyWallpaperService : WallpaperService() {
          * which read as the previous image sitting on screen for a beat before it changed. So we
          * pay the cost while nobody is waiting, on a background thread, instead.
          *
-         * Note this consumes the next slot from the queue — [takePreloaded] hands it back, and
-         * [discardPreload] returns it to the queue.
+         * This only looks at the queue ([SlideshowQueue.peek]); the image is used up when it is
+         * shown. Several engines on one screen can preload the same image without any of them
+         * taking it from the others.
          */
         private fun preloadNextImage() {
             // With a single image there is nothing to move on to, so a preload would just be a
             // second copy of what is already on screen.
-            if (slideshowImages.size < 2) return
-            if (preloadInFlightUri != null || preloadedDrawable != null) return
-            // An advance decoding its own pick may still retry with the next queue item, and a
-            // preload taking that item first would reorder the slideshow.
+            if (slideshowImages.size < 2 || engineDestroyed) return
+            // An advance decoding its own pick owns the next image until it lands.
             if (advanceInFlight) return
+            val uri = queue.peek(randomOrder) ?: return
+            if (uri == preloadedUri || uri == preloadInFlightUri) return
+            // Preloaded for an order or album set that has since changed.
+            discardPreload(resumeAdvance = false)
 
-            val uri = getNextImage()
             val generation = queueGeneration
             val token = ++preloadToken
             preloadInFlightUri = uri
 
             decodeAsync(listOf(uri)) { _, drawable ->
-                // Discarded or reset while decoding: whoever did that already dealt with the
-                // queue slot, and this image is no longer the one due next — keeping it could
-                // repeat a picture the deck has already dealt, or show a stale album's.
+                // Discarded or reset while decoding: this image is no longer the one due next.
                 if (token != preloadToken || generation != queueGeneration) {
                     recycleDrawable(drawable)
                     return@decodeAsync
@@ -1036,9 +1057,9 @@ class MyWallpaperService : WallpaperService() {
                 advanceWhenPreloadLands = false
 
                 if (drawable == null) {
-                    // An unreadable image; its slot is spent. A waiting advance moves on to
-                    // the next one.
+                    // Unreadable. A waiting advance passes over it and moves on to the next.
                     if (advanceWaiting) {
+                        queue.markShown(uri)
                         advanceInFlight = false
                         tryAdvance(minOf(MAX_ADVANCE_ATTEMPTS, slideshowImages.size) - 1)
                     }
@@ -1047,6 +1068,7 @@ class MyWallpaperService : WallpaperService() {
 
                 if (advanceWaiting) {
                     advanceInFlight = false
+                    queue.markShown(uri)
                     onAdvanced(uri, drawable)
                     return@decodeAsync
                 }
@@ -1067,15 +1089,13 @@ class MyWallpaperService : WallpaperService() {
         }
 
         /**
-         * Drops the preload — on a queue reset, when the surface goes, or when the system asks
-         * for memory back.
+         * Drops the preload — when the next image changes, when the surface goes, or when the
+         * system asks for memory back. The queue is untouched: a preload never took its image.
          *
-         * The preloaded image was already taken off the queue, so unless the queue itself is
-         * being reset ([returnToQueue] false) it goes back on the front; dropping it outright
-         * silently skipped that picture.
+         * An advance that was waiting for the preload starts over on its own unless
+         * [resumeAdvance] is false, for callers that are about to show something themselves.
          */
-        fun discardPreload(returnToQueue: Boolean = true) {
-            val takenUri = preloadedUri ?: preloadInFlightUri
+        fun discardPreload(resumeAdvance: Boolean = true) {
             recycleDrawable(preloadedDrawable)
             preloadedDrawable = null
             preloadedUri = null
@@ -1083,45 +1103,13 @@ class MyWallpaperService : WallpaperService() {
                 preloadToken++ // the decode still running for it must not install itself
                 preloadInFlightUri = null
             }
-            if (returnToQueue && takenUri != null) putBackOnQueue(takenUri)
 
             if (advanceWhenPreloadLands) {
-                // An advance was waiting for that preload; let it start over on its own.
                 advanceWhenPreloadLands = false
                 advanceInFlight = false
-                if (isSurfaceValid && returnToQueue) advanceSlideshow() else startVisibleTicker()
+                if (resumeAdvance && isSurfaceValid && !engineDestroyed) advanceSlideshow()
+                else startVisibleTicker()
             }
-        }
-
-        /** Undoes one [getNextImage], so [uri] is dealt again next. */
-        private fun putBackOnQueue(uri: String) {
-            if (randomOrder) {
-                shuffledQueue.add(0, uri)
-            } else {
-                val index = slideshowImages.indexOf(uri)
-                if (index >= 0) currentImageIndex = index
-            }
-        }
-
-        private fun getNextImage(): String {
-            val uri = if (randomOrder) {
-                // Random order: use shuffled queue
-                if (shuffledQueue.isEmpty()) {
-                    // Reshuffle when we've shown all images, without opening the new deck with
-                    // the image that closed the last one.
-                    shuffledQueue.addAll(dealShuffledDeck(slideshowImages, avoidFirst = lastDealtUri))
-                }
-                shuffledQueue.removeAt(0)
-            } else {
-                // Sequential order: serve the current slot, then step on. Advancing first would
-                // skip index 0, so a reset queue would never show its own first image.
-                if (currentImageIndex !in slideshowImages.indices) currentImageIndex = 0
-                val next = slideshowImages[currentImageIndex]
-                currentImageIndex = (currentImageIndex + 1) % slideshowImages.size
-                next
-            }
-            lastDealtUri = uri
-            return uri
         }
 
         override fun onSurfaceChanged(
@@ -1254,9 +1242,25 @@ class MyWallpaperService : WallpaperService() {
                 // Resumes the running countdown; a no-op if it is already armed.
                 scheduleNextUpdate()
             } else if (slideshowImages.isNotEmpty()) {
-                // First screen initialization
-                resetQueue()
-                showFirstImage()
+                // First engine on this screen since the process started. Put back the picture
+                // that was up rather than moving on: the process is killed and restarted all
+                // the time, and each restart used to cost an image (catchUpIfOverdue still
+                // advances if it is due).
+                val savedUri = settingsPrefs.getString(currentUriKey(screenKind), null)
+                if (savedUri != null && queue.contains(savedUri)) {
+                    queue.adoptOnScreen(savedUri)
+                    sharedCurrentImageUri = savedUri
+                    showImageAsync(
+                        savedUri,
+                        onFailure = { showFirstImage() },
+                        onSuccess = { drawable ->
+                            installDrawable(savedUri, drawable)
+                            drawFrame()
+                        }
+                    )
+                } else {
+                    showFirstImage()
+                }
                 scheduleNextUpdate()
             }
 
@@ -1272,7 +1276,8 @@ class MyWallpaperService : WallpaperService() {
          * visible) and the countdown restarts (otherwise an old, overdue deadline did the same).
          */
         private fun showFirstImage() {
-            val firstImageUri = getNextImage()
+            val firstImageUri = queue.peek(randomOrder) ?: return
+            queue.markShown(firstImageUri)
             sharedCurrentImageUri = firstImageUri
             showImageAsync(
                 firstImageUri,
@@ -1304,17 +1309,28 @@ class MyWallpaperService : WallpaperService() {
             }
         }
 
-        private fun loadSlideshowImages() {
+        /**
+         * Re-reads which images this screen plays and hands them to the shared queue. Returns
+         * whether that changed the queue, which is true for only the first engine on a screen
+         * to see a change.
+         */
+        private fun loadSlideshowImages(): Boolean {
             slideshowImages.clear()
-            val active = loadAlbums().filter { it.isInSlideshow && it.imageUris.isNotEmpty() }
+            val albums = loadAlbums()
+            val active = albums.filter { it.isInSlideshow && it.imageUris.isNotEmpty() }
 
             // Albums set for this screen (or both). If none are, show every active album
             // rather than leaving this screen without a wallpaper.
             val forThisScreen = active.filter { it.screen.matches(screenKind) }
             (forThisScreen.ifEmpty { active }).forEach { slideshowImages.addAll(it.imageUris) }
             
-            // Don't shuffle here - the shuffle deck is rebuilt by resetQueue, which callers run
-            // when the image set has genuinely changed.
+            // The same picture in two albums is still one picture, shown once a round.
+            val distinct = slideshowImages.distinct()
+            slideshowImages.clear()
+            slideshowImages.addAll(distinct)
+
+            val known = albums.flatMapTo(HashSet()) { it.imageUris }
+            return queue.setImages(slideshowImages, known)
         }
 
         /**
@@ -1817,32 +1833,10 @@ class MyWallpaperService : WallpaperService() {
             // in an engine nobody will draw again.
             engineDestroyed = true
             handler.removeCallbacksAndMessages(null)
-            discardPreload(returnToQueue = false)
+            discardPreload(resumeAdvance = false)
             clearBlurCache()
             synchronized(engines) { engines.removeAll { it === this } }
             super.onDestroy()
         }
     }
-}
-
-/**
- * A freshly shuffled copy of [images] that does not start with [avoidFirst] (when there is
- * anything else to start with), so a new deck never repeats the picture that is already up.
- */
-internal fun dealShuffledDeck(
-    images: List<String>,
-    avoidFirst: String?,
-    random: Random = Random.Default
-): MutableList<String> {
-    val deck = images.shuffled(random).toMutableList()
-    if (avoidFirst != null && deck.size > 1 && deck[0] == avoidFirst) {
-        // Any other picture would do; picking one at random keeps the deck uniform-ish.
-        val candidates = deck.indices.filter { deck[it] != avoidFirst }
-        if (candidates.isNotEmpty()) {
-            val target = candidates[random.nextInt(candidates.size)]
-            deck[0] = deck[target]
-            deck[target] = avoidFirst
-        }
-    }
-    return deck
 }
