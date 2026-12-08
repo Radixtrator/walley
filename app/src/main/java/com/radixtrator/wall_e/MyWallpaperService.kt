@@ -48,6 +48,18 @@ class MyWallpaperService : WallpaperService() {
         private val sharedCurrentImageUris = mutableMapOf<ScreenKind, String>()
         private val engines = mutableListOf<MyWallpaperEngine>()
 
+        /**
+         * When each kind of screen last skipped on a double-tap (uptime ms).
+         *
+         * Shared rather than per engine: Samsung keeps a second, 1x1 engine on the same display,
+         * and every tap command reaches both. With a per-engine stamp, one engine skipped from
+         * the touch stream and the other from its tap commands, so a double-tap skipped twice.
+         */
+        private val lastSkipAtByKind = mutableMapOf<ScreenKind, Long>()
+
+        /** How long after a skip further double-taps on the same kind of screen are ignored. */
+        private const val SKIP_DEBOUNCE_MS = 500L
+
         /** Tries per scheduled advance before giving up and backing off. */
         private const val MAX_ADVANCE_ATTEMPTS = 3
 
@@ -320,12 +332,11 @@ class MyWallpaperService : WallpaperService() {
 
         // Most launchers don't pass raw touches to the wallpaper; they send an
         // "android.wallpaper.tap" command per tap instead, so double-taps are detected from
-        // those too. lastSkipAtMs stops one double-tap from skipping twice where a launcher
-        // delivers both.
+        // those too. lastSkipAtByKind stops one double-tap from skipping twice where both
+        // arrive, or where several engines on the same screen hear it.
         private var lastTapAtMs = 0L
         private var lastTapX = 0
         private var lastTapY = 0
-        private var lastSkipAtMs = 0L
 
         private fun onWallpaperTap(x: Int, y: Int) {
             val now = android.os.SystemClock.uptimeMillis()
@@ -351,9 +362,13 @@ class MyWallpaperService : WallpaperService() {
                 return false
             }
             val now = android.os.SystemClock.uptimeMillis()
-            if (now - lastSkipAtMs < 500L) return true
-            lastSkipAtMs = now
-            skipToNextWallpaper()
+            synchronized(lastSkipAtByKind) {
+                if (now - (lastSkipAtByKind[screenKind] ?: 0L) < SKIP_DEBOUNCE_MS) return true
+                lastSkipAtByKind[screenKind] = now
+            }
+            // Advance the queue the slideshow ticks from; the other engines on this kind of
+            // screen follow it by sync, exactly as for a scheduled switch.
+            (tickOwnerFor(screenKind) ?: this).skipToNextWallpaper()
             return true
         }
         
