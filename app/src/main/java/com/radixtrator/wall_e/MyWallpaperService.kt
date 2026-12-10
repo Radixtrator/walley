@@ -190,28 +190,83 @@ class MyWallpaperService : WallpaperService() {
                 else sharedCurrentImageUris[screenKind] = value
             }
 
+        /** The display this engine draws on. */
+        private fun engineDisplay(): Display? {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                displayContext?.display?.let { return it }
+            }
+            @Suppress("DEPRECATION")
+            return (getSystemService(Context.WINDOW_SERVICE) as? android.view.WindowManager)?.defaultDisplay
+        }
+
+        /**
+         * Measured from the display itself, not from Resources: a foldable's cover and main
+         * panels are often one logical display that changes size, and the Resources metrics
+         * lag behind a fold. Reading them right after one classified the cover screen with the
+         * main screen's size, so it played the main screen's albums.
+         */
         private fun detectScreenKind(): ScreenKind {
-            val (displayId, metrics) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val ctx = displayContext
-                (ctx?.display?.displayId ?: Display.DEFAULT_DISPLAY) to
-                    (ctx?.resources?.displayMetrics ?: resources.displayMetrics)
+            val display = engineDisplay()
+            val metrics = android.util.DisplayMetrics()
+            if (display != null) {
+                @Suppress("DEPRECATION")
+                display.getRealMetrics(metrics)
             } else {
-                Display.DEFAULT_DISPLAY to resources.displayMetrics
+                metrics.setTo(resources.displayMetrics)
             }
             return ScreenDetector.classify(
-                this@MyWallpaperService, displayId,
+                this@MyWallpaperService, display?.displayId ?: Display.DEFAULT_DISPLAY,
                 metrics.widthPixels, metrics.heightPixels, metrics.density
             )
         }
 
-        /** Re-checks the screen (e.g. after a fold) and swaps albums if it changed. */
+        /** Re-checks the screen when the display changes size, i.e. on a fold or unfold. */
+        private val displayListener = object : android.hardware.display.DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) {}
+            override fun onDisplayRemoved(displayId: Int) {}
+            override fun onDisplayChanged(displayId: Int) {
+                // Only the engine the user is looking at matters. A hidden one (Samsung keeps
+                // the inner screen's engine alive while folded) would otherwise be relabelled
+                // as the cover screen it is not showing on, and reload for nothing.
+                if (displayId == engineDisplay()?.displayId && isVisible && isSurfaceValid) {
+                    refreshScreenKind()
+                }
+            }
+        }
+
+        /**
+         * Re-checks the screen (e.g. after a fold) and, if it changed, switches to that screen's
+         * albums and its image.
+         *
+         * This used to go through [reloadAlbums], which keeps the current image whenever the
+         * queue did not change. Moving to the other screen's queue never changes it (it already
+         * holds that screen's images), so the engine kept showing the old screen's picture —
+         * a main-album image on the cover screen — until the next scheduled switch.
+         */
         private fun refreshScreenKind() {
             val kind = detectScreenKind()
-            if (kind != screenKind) {
-                Log.d("WallE", "Engine moved from $screenKind to $kind screen")
-                screenKind = kind
-                reloadAlbums()
+            if (kind == screenKind) return
+            Log.d("WallE", "Engine moved from $screenKind to $kind screen")
+            AppLogger.i("Engine moved from $screenKind to $kind screen")
+            screenKind = kind
+
+            // Everything in flight was picked from the other screen's queue.
+            discardPreload(resumeAdvance = false)
+            queueGeneration++
+            showToken++
+            showPending = false
+            lastAdvanceAtMs = 0L
+            recoveryFailCount = 0
+            consecutiveAdvanceFailures = 0
+            retryNotBeforeMs = 0L
+
+            loadSlideshowImages()
+            if (slideshowImages.isEmpty()) {
+                stopVisibleTicker()
+                return
             }
+            showImageForScreen()
+            preloadNextImage()
         }
         /** The play order for this kind of screen, shared with its other engines. */
         private val queue: SlideshowQueue
@@ -1217,12 +1272,26 @@ class MyWallpaperService : WallpaperService() {
             loadSettings()
             screenKind = detectScreenKind()
             loadSlideshowImages()
-            
-            // Images are decoded in the background below. Until one lands, drawFrame keeps
-            // showing what this engine already had (a recreated surface) or the fallback
-            // background (a brand new engine).
+
+            (getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager)
+                ?.registerDisplayListener(displayListener, handler)
+
+            if (slideshowImages.isNotEmpty()) showImageForScreen()
+
+            preloadNextImage()
+            drawFrame()
+        }
+
+        /**
+         * Shows the image that belongs on this engine's kind of screen: the one another engine
+         * on it already shows, else the one it showed last, else the next off its queue.
+         *
+         * Images are decoded in the background. Until one lands, drawFrame keeps showing what
+         * this engine already had or the fallback background.
+         */
+        private fun showImageForScreen() {
             val sharedUri = sharedCurrentImageUri
-            if (sharedUri != null && slideshowImages.isNotEmpty()) {
+            if (sharedUri != null && queue.contains(sharedUri)) {
                 // Sync with the wallpaper already up on this kind of screen
                 if (sharedUri == currentImageUri && !drawableNeedsRecovery()) {
                     drawFrame() // a recreated surface for the image we already hold
@@ -1241,7 +1310,7 @@ class MyWallpaperService : WallpaperService() {
                 }
                 // Resumes the running countdown; a no-op if it is already armed.
                 scheduleNextUpdate()
-            } else if (slideshowImages.isNotEmpty()) {
+            } else {
                 // First engine on this screen since the process started. Put back the picture
                 // that was up rather than moving on: the process is killed and restarted all
                 // the time, and each restart used to cost an image (catchUpIfOverdue still
@@ -1263,9 +1332,6 @@ class MyWallpaperService : WallpaperService() {
                 }
                 scheduleNextUpdate()
             }
-
-            preloadNextImage()
-            drawFrame()
         }
 
         /**
@@ -1743,6 +1809,10 @@ class MyWallpaperService : WallpaperService() {
             
             // Redraw immediately when visibility changes to apply blur if needed
             if (visible) {
+                // Backstop for a fold whose surface and display callbacks came before the display
+                // settled: check which screen this is before showing anything on it.
+                if (isSurfaceValid && ::settingsPrefs.isInitialized) refreshScreenKind()
+
                 // If the drawable is missing, reload it in the background (respects cooldown).
                 if (currentDrawable == null) {
                     AppLogger.w("Visibility changed but drawable is null - attempting recovery")
@@ -1792,6 +1862,9 @@ class MyWallpaperService : WallpaperService() {
             // back, and a decode still running for it recycles its result when it lands.
             discardPreload()
             
+            (getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager)
+                ?.unregisterDisplayListener(displayListener)
+
             // Unregister screen state receiver (per-engine)
             try {
                 unregisterReceiver(screenStateReceiver)
