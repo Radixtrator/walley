@@ -27,8 +27,8 @@ android {
         // Bump both before tagging a release: versionName X.Y.Z, versionCode X*10000 + Y*100 + Z.
         // They live here rather than coming from the tag because F-Droid builds from source and
         // reads them from this file; release CI refuses a tag that does not match.
-        versionCode = 10205
-        versionName = "1.2.5"
+        versionCode = 10206
+        versionName = "1.2.6"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

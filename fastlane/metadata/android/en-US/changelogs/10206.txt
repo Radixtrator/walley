@@ -1,0 +1,1 @@
+• Foldables: the cover screen keeps showing its own albums after folding or unfolding, instead of sometimes picking up the main screen's
