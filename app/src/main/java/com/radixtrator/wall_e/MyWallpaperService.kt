@@ -1642,6 +1642,9 @@ class MyWallpaperService : WallpaperService() {
                 if (canvas != null) {
                     // Successfully locked canvas - reset retry counter
                     drawRetryCount = 0
+
+                    //draw black canvas to clear previous wallpaper
+                    canvas.drawColor(Color.BLACK);
                     
                     if (currentDrawable != null) {
                         // Draw current wallpaper at full opacity with center-crop
